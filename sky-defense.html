@@ -20,6 +20,7 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;touch-action:none
 #pauseBtn{pointer-events:auto;margin-left:auto;width:42px;height:42px;border-radius:10px;border:1px solid rgba(255,255,255,.45);background:rgba(0,0,0,.45);color:#fff;font-size:18px;font-weight:900}
 .fire{position:fixed;bottom:calc(env(safe-area-inset-bottom) + max(56px, 14vh));width:100px;height:100px;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;border-radius:50%;border:3px solid rgba(255,255,255,.75);background:rgba(0,0,0,.35);color:#fff;font-weight:800;font-size:15px;display:none;touch-action:none;z-index:5;line-height:1.2}
 #gunBtn{left:calc(env(safe-area-inset-left) + 34px)}#rktBtn{right:calc(env(safe-area-inset-right) + 34px)}
+#radar{position:fixed;top:calc(env(safe-area-inset-top) + 58px);right:calc(env(safe-area-inset-right) + 8px);width:100px;height:100px;display:none;pointer-events:none;z-index:5}
 #camBtn{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 60px);display:none;z-index:7;padding:12px 18px;border-radius:12px;border:0;background:#ffb020;color:#111;font-weight:800;font-size:16px}
 .fire.on{background:rgba(255,170,40,.6)}
 #rktBtn.ready{border-color:#5f5;box-shadow:0 0 20px #5f5}
@@ -58,6 +59,7 @@ p{color:#cfd8e3;line-height:1.45;font-size:15px}
 <body>
 <video id="cam" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
+<canvas id="radar"></canvas>
 
 <div class="hud" id="hud">
   <div class="bars">
@@ -75,7 +77,7 @@ p{color:#cfd8e3;line-height:1.45;font-size:15px}
 
 <div class="ov show" id="startOv"><div class="panel">
   <h1>SKY DEFENSE</h1>
-  <p>You're the anti-aircraft turret. Stand in one spot and turn with your phone to aim. Jets will strafe you from every direction — the arrows at the screen edge show where they are.</p>
+  <p>You're the anti-aircraft turret. Stand in one spot and turn with your phone to aim. Jets will strafe you from every direction. The radar in the top corner (straight up is where you're facing) and the arrows at the screen edge show where they are.</p>
   <p><b>Hold GUNS</b> to fire the twin barrels. Keep a jet near the crosshair until the ring says <b>LOCKED</b>, then tap <b>ROCKET</b>.</p>
   <button class="btn" id="startCam">Start with camera</button>
   <button class="btn alt" id="startSky">Start without camera</button>
@@ -110,12 +112,14 @@ p{color:#cfd8e3;line-height:1.45;font-size:15px}
 "use strict";
 const $ = id => document.getElementById(id);
 const cv = $('c'), ctx = cv.getContext('2d'), video = $('cam');
+const rc = $('radar'), rctx = rc.getContext('2d');
 let W, H, DPR, FOC;
 function resize() {
   DPR = Math.min(2, window.devicePixelRatio || 1);
   W = innerWidth; H = innerHeight;
   cv.width = W * DPR; cv.height = H * DPR;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  rc.width = 100 * DPR; rc.height = 100 * DPR; rctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   FOC = Math.max(W, H) / 1.45;
 }
 addEventListener('resize', resize); resize();
@@ -220,9 +224,11 @@ const panOf = p => clamp(dot(norm(p), R), -1, 1);
 
 // ---------- game data ----------
 const TYPES = {
-  fighter:     { hp: 24,  spd: 72,  turn: 1.1, span: 22, pts: 10,  col: '#9aa7b4', burst: 6,  dmg: 4, acc: 0.33, evade: 0 },   // basic jets don't dodge
-  interceptor: { hp: 16,  spd: 102, turn: 1.5, span: 18, pts: 15,  col: '#c9b27a', burst: 5,  dmg: 3, acc: 0.28, evade: 0.9 },
-  boss:        { hp: 420, spd: 46,  turn: 0.6, span: 72, pts: 150, col: '#5f6e55', burst: 16, dmg: 5, acc: 0.38, evade: 0.3 }
+  // evade = chance to break when you lock a rocket on; react = chance to break when your bullets start hitting;
+  // jink = how hard they weave and juke while flying
+  fighter:     { hp: 24,  spd: 72,  turn: 1.1, span: 22, pts: 10,  col: '#9aa7b4', burst: 6,  dmg: 4, acc: 0.33, evade: 0,    react: 0.3,  jink: 0.75 },
+  interceptor: { hp: 16,  spd: 102, turn: 1.5, span: 18, pts: 15,  col: '#c9b27a', burst: 5,  dmg: 3, acc: 0.28, evade: 0.9,  react: 0.65, jink: 1.15 },
+  boss:        { hp: 420, spd: 66,  turn: 1.0, span: 72, pts: 150, col: '#5f6e55', burst: 18, dmg: 5, acc: 0.38, evade: 0.95, react: 0.9,  jink: 1.1 }
 };
 const gunMult = () => 1 + 0.3 * G.gunL;
 const rktMult = () => 1 + 0.35 * G.rktL;
@@ -263,57 +269,129 @@ function makeJet(type) {
   const pos = [Math.sin(a) * 950, Math.cos(a) * 950, rand(150, 300)];
   const side = a + Math.PI + rand(-0.6, 0.6);
   return { type, T, pos, vel: mul([Math.sin(side), Math.cos(side), 0], T.spd), hp: T.hp * hpScale, maxHp: T.hp * hpScale,
-           spd: T.spd * JET_SPEED * (1 + 0.02 * Math.min(w, 15)), st: 'cruise', t: rand(1, 3.5), wp: null, shots: T.burst, fireT: 0, hitFlash: 0, evadeT: 0, evadeCD: rand(0.5, 1.5), evadeDir: null };
+           spd: T.spd * JET_SPEED * (1 + 0.02 * Math.min(w, 15)), st: 'cruise', t: rand(1, 3.5), wp: null, shots: T.burst, fireT: 0, hitFlash: 0, evadeT: 0, evadeCD: rand(0.5, 1.5), evadeDir: null,
+           jink: [0, 0, 0], jinkT: 0, spdMul: 1, spdTarget: 1, hitsRecent: 0, fireFlash: 0, prof: null, setup: null, aimOff: [0, 0, 0], breakDir: null, breakT: 0 };
 }
 function randWp() { const a = rand(0, Math.PI * 2), r = rand(350, 600); return [Math.sin(a) * r, Math.cos(a) * r, rand(120, 280)]; }
 
+// which way you're facing, flattened onto the ground (works even when looking straight up or down)
+function viewHeading() {
+  const c = Math.sqrt(Math.max(0, 1 - F[2] * F[2]));
+  const g = [F[0] * c - U[0] * F[2], F[1] * c - U[1] * F[2], 0];
+  return len(g) < 1e-4 ? [0, 1, 0] : norm(g);
+}
+
+// pick how the next attack run comes in: from high above, skimming the horizon, crossing, head-on or from behind you
+function planRun(j) {
+  const pool = ['headon', 'cross', 'dive', 'skim'];
+  if (G.wave >= 2) pool.push('behind', 'cross', 'dive');
+  if (G.wave >= 4) pool.push('behind', 'skim');
+  j.prof = pool[Math.floor(Math.random() * pool.length)];
+  let bearing;
+  if (j.prof === 'behind') { const fh = viewHeading(); bearing = Math.atan2(-fh[0], -fh[1]) + rand(-0.7, 0.7); }
+  else bearing = Math.atan2(j.pos[0], j.pos[1]) + rand(-1.3, 1.3);
+  const r = j.prof === 'dive' ? rand(240, 360) : rand(520, 700);
+  const alt = j.prof === 'dive' ? rand(380, 480) : j.prof === 'skim' ? rand(32, 50) : rand(110, 260);
+  j.setup = [Math.sin(bearing) * r, Math.cos(bearing) * r, alt];
+  // crossing runs aim beside you, so they sweep across your view instead of flying straight down the crosshair
+  const side = Math.random() < 0.5 ? 1 : -1, perp = norm([Math.cos(bearing), -Math.sin(bearing), 0]);
+  j.aimOff = j.prof === 'cross' ? mul(perp, side * rand(60, 95)) : [0, 0, 0];
+  j.st = 'setup'; j.t = 7;
+}
+// after a strafing run, break away hard in an unpredictable direction (and change it again partway through)
+function pickBreak(j) {
+  const v = norm(j.vel), side = norm(cross(v, [0, 0, 1])), away = norm([j.pos[0], j.pos[1], 0.001]);
+  const o = Math.random(), lr = Math.random() < 0.5 ? 1 : -1;
+  let d;
+  if (o < 0.35) d = add(mul(side, lr * rand(0.9, 1.4)), [0, 0, rand(-0.2, 0.6)]);  // hard bank left/right
+  else if (o < 0.6) d = add(mul(v, 0.4), [0, 0, rand(0.9, 1.4)]);                 // zoom climb
+  else if (o < 0.8) d = add(mul(side, lr * rand(0.3, 1)), [0, 0, -0.8]);          // roll over and dive away
+  else d = add(away, mul(side, lr * rand(0.6, 1.3)));                             // extend out, weaving
+  j.breakDir = norm(add(d, mul(away, 0.45)));
+  j.breakT = rand(0.5, 1.1);
+  j.spdTarget = rand(1.1, 1.3); // afterburner
+}
+function startEvade(j) {
+  j.evadeT = rand(0.8, 1.3);
+  const v = norm(j.vel), side = norm(cross(v, [0, 0, 1]));
+  j.evadeDir = norm(add(mul(side, Math.random() < 0.5 ? 1 : -1), [0, 0, rand(-0.5, 0.8)]));
+  j.spdTarget = 1.25;
+  tone(900, 0.15, 0.06, 'triangle', 500, panOf(j.pos));
+}
+
 function updateJet(j, dt) {
-  j.t -= dt; j.hitFlash -= dt;
+  j.t -= dt; j.hitFlash -= dt; j.fireFlash -= dt;
+  const boss = j.type === 'boss', rage = boss && j.hp < j.maxHp * 0.5;
   const toP = sub([0, 0, 12], j.pos), dist = len(toP);
-  let desired;
+  let desired, jinkAmt = 1, turnBoost = 1;
+
+  // constant weaving: every so often pick a new sideways/vertical juke and a new throttle setting
+  j.jinkT -= dt;
+  if (j.jinkT <= 0) {
+    const v = norm(j.vel), side = norm(cross(v, [0, 0, 1])), up = norm(cross(side, v));
+    const str = j.T.jink * (0.75 + 0.05 * Math.min(G.wave, 10)) * (rage ? 1.3 : 1);
+    j.jink = add(mul(side, rand(-1, 1) * str), mul(up, rand(-0.7, 0.7) * str));
+    j.jinkT = rand(0.35, 1.0) / (rage ? 1.3 : 1);
+    if (j.st !== 'break') j.spdTarget = rand(0.8, 1.22);
+  }
+
   if (j.st === 'cruise') {
     if (!j.wp || len(sub(j.wp, j.pos)) < 100) j.wp = randWp();
     desired = norm(sub(j.wp, j.pos));
-    if (j.t <= 0) { j.st = 'attack'; j.shots = j.T.burst; }
+    if (j.t <= 0) planRun(j);
+  } else if (j.st === 'setup') {
+    // flying out to where the run starts
+    desired = norm(sub(j.setup, j.pos));
+    if (len(sub(j.setup, j.pos)) < 110 || j.t <= 0) { j.st = 'attack'; j.shots = Math.round(j.T.burst * (rage ? 1.5 : 1)); j.t = 9; }
   } else if (j.st === 'attack') {
-    desired = norm(toP);
-    const ang = angBetween(norm(j.vel), desired);
-    if (dist < 400 && ang < 0.35) {
+    desired = norm(add(toP, j.aimOff));
+    const ang = angBetween(norm(j.vel), norm(toP));
+    const fireCone = j.prof === 'cross' ? 0.55 : 0.4;
+    // steady up a little while actually shooting, but never fully
+    jinkAmt = dist < 420 ? 0.35 : 0.7;
+    if (dist < 420 && ang < fireCone) {
       j.fireT -= dt;
-      if (j.fireT <= 0 && j.shots > 0) { fireEnemy(j); j.shots--; j.fireT = j.type === 'boss' ? 0.07 : 0.09; }
+      if (j.fireT <= 0 && j.shots > 0) { fireEnemy(j); j.shots--; j.fireT = boss ? (rage ? 0.055 : 0.07) : 0.09; }
     }
-    if (dist < (j.type === 'boss' ? 170 : 95)) {
-      j.st = 'pullup'; j.t = 2.6;
-      const h = norm([j.vel[0], j.vel[1], 0.0001]);
-      j.wp = [h[0] * 650, h[1] * 650, rand(220, 320)];
-    }
-  } else {
-    desired = norm(sub(j.wp, j.pos));
-    if (j.t <= 0) { j.st = 'cruise'; j.t = rand(1.2, 3.5); j.wp = null; }
+    const passed = dot(j.vel, toP) < 0 && dist < 320;
+    if (dist < (boss ? 170 : 95) || passed || j.t <= 0) { j.st = 'break'; j.t = rand(2.2, 3.4); pickBreak(j); }
+  } else { // break away
+    j.breakT -= dt;
+    if (j.breakT <= 0) pickBreak(j);
+    desired = j.breakDir;
+    turnBoost = 1.9; jinkAmt = 0.8;
+    if (j.t <= 0) { j.st = 'cruise'; j.t = boss ? rand(0.6, 1.6) : rand(1.0, 3.0); j.wp = null; }
   }
-  // evasive manoeuvres: a jet that senses your lock-on may break hard and drop flares
+  desired = norm(add(desired, mul(j.jink, jinkAmt)));
+
+  // evasive manoeuvres: break hard and drop flares when you lock a rocket on, or when your bullets start landing
   j.evadeCD -= dt; j.evadeT -= dt;
-  if (G.lock === j && G.lockT > 0.15 && j.evadeT <= 0 && j.evadeCD <= 0) {
-    j.evadeCD = rand(2, 3.5);
-    if (Math.random() < j.T.evade) {
-      j.evadeT = rand(0.8, 1.3);
-      const v = norm(j.vel), side = norm(cross(v, [0, 0, 1]));
-      j.evadeDir = norm(add(mul(side, Math.random() < 0.5 ? 1 : -1), [0, 0, rand(-0.5, 0.8)]));
-      tone(900, 0.15, 0.06, 'triangle', 500, panOf(j.pos));
-    }
+  j.hitsRecent = Math.max(0, j.hitsRecent - dt * 2.5);
+  if (j.evadeT <= 0 && j.evadeCD <= 0) {
+    if (G.lock === j && G.lockT > 0.15) { j.evadeCD = rand(2, 3.5) * (boss ? 0.6 : 1); if (Math.random() < j.T.evade) startEvade(j); }
+    else if (j.hitsRecent >= 3) { j.evadeCD = rand(1.5, 3) * (boss ? 0.5 : 1); if (Math.random() < j.T.react) startEvade(j); }
   }
-  let turnBoost = 1;
   if (j.evadeT > 0 && j.evadeDir) {
     desired = norm(add(desired, mul(j.evadeDir, 2)));
     turnBoost = 2.6;
     if (Math.random() < 0.5) G.fx.push({ k: 'flare', pos: j.pos.slice(), vel: add(mul(j.vel, 0.2), [rand(-15, 15), rand(-15, 15), -20]), t: 0, max: 1.2 });
   }
-  if (j.pos[2] < 45) desired = norm([desired[0], desired[1], Math.abs(desired[2]) + 0.6]);
+  const floor = j.prof === 'skim' && (j.st === 'setup' || j.st === 'attack') ? 24 : 45;
+  // ground avoidance: the lower and steeper they're diving, the harder they pull up
+  const sink = -norm(j.vel)[2];
+  if (j.pos[2] < floor + sink * 160) {
+    const urgency = clamp(1 - (j.pos[2] - floor) / (sink * 160 + 1), 0, 1);
+    desired = norm([desired[0], desired[1], Math.max(desired[2], 0) + 0.4 + 1.6 * urgency]);
+    turnBoost = Math.max(turnBoost, 1.5 + 2 * urgency);
+  } else if (j.pos[2] < floor) desired = norm([desired[0], desired[1], Math.abs(desired[2]) + 0.6]);
+  j.spdMul += (j.spdTarget - j.spdMul) * Math.min(1, dt * 1.5);
   const dir = norm(j.vel), k = Math.min(1, j.T.turn * dt * 1.6 * turnBoost);
-  j.vel = mul(norm(add(dir, mul(sub(desired, dir), k))), j.spd);
+  j.vel = mul(norm(add(dir, mul(sub(desired, dir), k))), j.spd * j.spdMul * (rage ? 1.15 : 1));
   j.pos = add(j.pos, mul(j.vel, dt));
+  if (j.pos[2] < 14) { j.pos[2] = 14; if (j.vel[2] < 0) j.vel[2] = -j.vel[2] * 0.5; }
 }
 function fireEnemy(j) {
+  j.fireFlash = 0.12;
   const hit = Math.random() < Math.min(0.6, j.T.acc + 0.01 * G.wave);
   let target = [0, 0, 0];
   if (!hit) { const m = norm([rand(-1, 1), rand(-1, 1), rand(-1, 1)]); target = mul(m, rand(14, 30)); }
@@ -345,6 +423,7 @@ function shoot() {
   }
   if (best) {
     G.fx.push({ k: 'spark', pos: add(best.pos, [rand(-3, 3), rand(-3, 3), rand(-3, 3)]), t: 0, max: 0.15 });
+    best.hitsRecent += 1; // jets that feel bullets landing may break away
     hitJet(best, 2 * gunMult()); // softer guns so rockets matter
   }
 }
@@ -579,7 +658,8 @@ function drawArrows() {
     if (Math.abs(sx) + Math.abs(sy) < 1e-3) sy = 1;
     const a = Math.atan2(sy, sx), c = Math.cos(a), s = Math.sin(a);
     const t = Math.min((W / 2 - 26) / Math.abs(c || 1e-6), (H / 2 - 72) / Math.abs(s || 1e-6));
-    const x = W / 2 + c * t, y = H / 2 + s * t;
+    let x = W / 2 + c * t, y = H / 2 + s * t;
+    if (x > W - 130 && y < 175) x = W - 130; // keep clear of the radar
     const danger = j.st === 'attack' && len(j.pos) < 480;
     ctx.save(); ctx.translate(x, y); ctx.rotate(a);
     ctx.fillStyle = danger ? '#ff3b3b' : '#ffa31a'; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 2;
@@ -649,11 +729,38 @@ function render() {
   drawBarrel(0); drawBarrel(1);
   drawCrosshair();
   drawArrows();
+  drawRadar();
   if (G.flash > 0) {
     const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.75);
     g.addColorStop(0, 'rgba(255,0,0,0)'); g.addColorStop(1, `rgba(255,0,0,${G.flash})`);
     ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   }
+}
+// radar: you in the middle, straight up is the way you're facing, and it turns as you turn
+function drawRadar() {
+  const S = 100, c = S / 2, r = 46, RANGE = 1000;
+  rctx.clearRect(0, 0, S, S);
+  rctx.fillStyle = 'rgba(4,22,14,.6)'; rctx.beginPath(); rctx.arc(c, c, r, 0, Math.PI * 2); rctx.fill();
+  // what's on screen right now
+  const half = Math.atan(W / 2 / FOC);
+  rctx.fillStyle = 'rgba(120,255,160,.14)';
+  rctx.beginPath(); rctx.moveTo(c, c); rctx.arc(c, c, r, -Math.PI / 2 - half, -Math.PI / 2 + half); rctx.closePath(); rctx.fill();
+  rctx.strokeStyle = 'rgba(120,255,160,.25)'; rctx.lineWidth = 1;
+  rctx.beginPath(); rctx.arc(c, c, r / 2, 0, Math.PI * 2); rctx.moveTo(c - r, c); rctx.lineTo(c + r, c); rctx.moveTo(c, c - r); rctx.lineTo(c, c + r); rctx.stroke();
+  rctx.strokeStyle = 'rgba(120,255,160,.7)'; rctx.lineWidth = 1.5;
+  rctx.beginPath(); rctx.arc(c, c, r, 0, Math.PI * 2); rctx.stroke();
+  const fh = viewHeading(), rh = [fh[1], -fh[0], 0];
+  for (const j of G.jets) {
+    const x = dot(j.pos, rh), y = dot(j.pos, fh);
+    let sc = r / RANGE; const d = Math.hypot(x, y);
+    if (d * sc > r - 4) sc = (r - 4) / d;
+    const px = c + x * sc, py = c - y * sc;
+    const danger = j.st === 'attack' && len(j.pos) < 480;
+    rctx.fillStyle = j.fireFlash > 0 ? '#ffffff' : danger ? '#ff3b3b' : '#ffa31a'; // same dot for every jet, boss included
+    rctx.beginPath(); rctx.arc(px, py, 3.2, 0, Math.PI * 2); rctx.fill();
+  }
+  rctx.fillStyle = '#fff';
+  rctx.beginPath(); rctx.moveTo(c, c - 5); rctx.lineTo(c + 4, c + 4); rctx.lineTo(c - 4, c + 4); rctx.closePath(); rctx.fill();
 }
 function updateHud() {
   $('hp').firstElementChild.style.width = (G.hp / G.maxHp * 100) + '%';
@@ -685,12 +792,14 @@ function setPlayingUi(on) {
   $('hud').style.display = on ? 'flex' : 'none';
   $('gunBtn').style.display = on ? 'block' : 'none';
   $('rktBtn').style.display = on ? 'block' : 'none';
+  $('radar').style.display = on ? 'block' : 'none';
 }
 const UPGRADES = [
-  { key: 'gunL', name: 'Gun strength', desc: l => `+30% bullet damage (now ${Math.round((1 + 0.3 * l) * 100)}%)`, cost: l => 40 + 30 * l },
-  { key: 'rktL', name: 'Rocket strength', desc: l => `+35% damage, bigger blast (now ${Math.round((1 + 0.35 * l) * 100)}%)`, cost: l => 40 + 30 * l },
-  { key: 'incL', name: 'Income per kill', desc: l => `+25% points per kill (now ${Math.round((1 + 0.25 * l) * 100)}%)`, cost: l => 50 + 40 * l },
-  { key: 'repair', name: 'Repair', desc: () => '+40 health', cost: () => 30 }
+  // priced so each upgrade takes a few waves of saving up (a wave pays roughly 50 pts early on, 100+ later)
+  { key: 'gunL', name: 'Gun strength', desc: l => `+30% bullet damage (now ${Math.round((1 + 0.3 * l) * 100)}%)`, cost: l => 150 + 110 * l },
+  { key: 'rktL', name: 'Rocket strength', desc: l => `+35% damage, bigger blast (now ${Math.round((1 + 0.35 * l) * 100)}%)`, cost: l => 150 + 110 * l },
+  { key: 'incL', name: 'Income per kill', desc: l => `+25% points per kill (now ${Math.round((1 + 0.25 * l) * 100)}%)`, cost: l => 180 + 140 * l },
+  { key: 'repair', name: 'Repair', desc: () => '+40 health', cost: () => 70 }
 ];
 function openShop() {
   G.state = 'shop'; firing = false; $('gunBtn').classList.remove('on');
