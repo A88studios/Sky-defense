@@ -794,12 +794,14 @@ function setPlayingUi(on) {
   $('rktBtn').style.display = on ? 'block' : 'none';
   $('radar').style.display = on ? 'block' : 'none';
 }
+const upCost = m => Math.round((330 + 650 * (G.gunL + G.rktL + G.incL)) * m / 10) * 10;
 const UPGRADES = [
-  // priced so each upgrade takes a few waves of saving up (a wave pays roughly 50 pts early on, 100+ later)
-  { key: 'gunL', name: 'Gun strength', desc: l => `+30% bullet damage (now ${Math.round((1 + 0.3 * l) * 100)}%)`, cost: l => 150 + 110 * l },
-  { key: 'rktL', name: 'Rocket strength', desc: l => `+35% damage, bigger blast (now ${Math.round((1 + 0.35 * l) * 100)}%)`, cost: l => 150 + 110 * l },
-  { key: 'incL', name: 'Income per kill', desc: l => `+25% points per kill (now ${Math.round((1 + 0.25 * l) * 100)}%)`, cost: l => 180 + 140 * l },
-  { key: 'repair', name: 'Repair', desc: () => '+40 health', cost: () => 70 }
+  // priced so each upgrade takes about 4-5 waves of saving. Waves pay more as you go (~50 pts at wave 1, ~350 by wave 14),
+  // so the price climbs with every upgrade you've bought, whichever one it was: roughly 330, 980, 1630...
+  { key: 'gunL', name: 'Gun strength', desc: l => `+30% bullet damage (now ${Math.round((1 + 0.3 * l) * 100)}%)`, cost: () => upCost(1) },
+  { key: 'rktL', name: 'Rocket strength', desc: l => `+35% damage, bigger blast (now ${Math.round((1 + 0.35 * l) * 100)}%)`, cost: () => upCost(1) },
+  { key: 'incL', name: 'Income per kill', desc: l => `+25% points per kill (now ${Math.round((1 + 0.25 * l) * 100)}%)`, cost: () => upCost(1.15) },
+  { key: 'repair', name: 'Repair', desc: () => '+40 health', cost: () => 80 }
 ];
 function openShop() {
   G.state = 'shop'; firing = false; $('gunBtn').classList.remove('on');
