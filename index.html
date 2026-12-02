@@ -249,6 +249,7 @@ const TYPES = {
   // jink = how hard they weave and juke while flying
   fighter:     { hp: 24,  spd: 72,  turn: 1.1, span: 22, pts: 10,  col: '#9aa7b4', burst: 6,  dmg: 4, acc: 0.33, evade: 0,    react: 0.3,  jink: 0.75 },
   interceptor: { hp: 16,  spd: 102, turn: 1.5, span: 18, pts: 15,  col: '#c9b27a', burst: 5,  dmg: 3, acc: 0.28, evade: 0.9,  react: 0.65, jink: 1.15 },
+  flak:        { hp: 30,  spd: 0,   turn: 0,   span: 48, pts: 12,  col: '#4a4f44' },
   boss:        { hp: 420, spd: 66,  turn: 1.0, span: 72, pts: 150, col: '#5f6e55', burst: 18, dmg: 5, acc: 0.38, evade: 0.95, react: 0.9,  jink: 1.1 }
 };
 const gunMult = () => 1 + 0.3 * G.gunL;
@@ -262,14 +263,14 @@ let G = null, camOn = false, firing = false;
 
 function newGame() {
   G = { wave: 0, hp: 100, maxHp: 100, shield: 50, maxSh: 50, lastHit: -9, points: 0, gunL: 0, rktL: 0, incL: 0,
-        jets: [], ebul: [], rockets: [], fx: [], tracers: [], toSpawn: [], spawnT: 0,
+        jets: [], guns: [], flak: [], gunSpawnT: 4, scroll: 0, ebul: [], rockets: [], fx: [], tracers: [], toSpawn: [], spawnT: 0,
         rkts: ROCKETS_PER_WAVE, rktCD: 0, gunCD: 0, barrel: 0, recoil: [0, 0],
         lock: null, lockT: 0, locked: false, t: 0, state: 'play', flash: 0, kills: 0, clearT: 0,
         mission: null, mapOpen: false, waveStartPts: 0, waveStartKills: 0 };
 }
 function startWave() {
   G.wave++; G.rkts = ROCKETS_PER_WAVE; G.toSpawn = []; G.spawnT = 1.2; G.clearT = 0;
-  G.mission = null; G.waveStartPts = G.points; G.waveStartKills = G.kills;
+  G.mission = null; G.guns = []; G.flak = []; G.gunSpawnT = 4; G.waveStartPts = G.points; G.waveStartKills = G.kills;
   if (G.mapOpen) closeMap();
   const w = G.wave;
   G.bossPending = false;
@@ -326,8 +327,7 @@ function updateMission(dt) {
       if (b.out && !b.boom && m.dropT >= b.rel + FALL) {
         b.boom = true;
         // explosions on the ground far below, sliding away behind you as the bomber flies on
-        const gh = viewHeading(), gs = [gh[1], -gh[0], 0];
-        G.fx.push({ k: 'boom', pos: add(add(mul(gh, 380 - 20 * b.i), mul(gs, b.side * 40 + rand(-15, 15))), [0, 0, -560]), vel: mul(gh, -90), t: 0, max: 1.8, size: rand(90, 130) });
+        G.fx.push({ k: 'boom', pos: [b.side * 40 + rand(-15, 15), 160, -GROUND], vel: [0, -FLY_SPEED, 0], t: 0, max: 1.8, size: rand(90, 130) });
         noise(0.9, 160, 0.6, 0.45, 'lowpass', b.side * 0.4); tone(70, 0.5, 0.15, 'sawtooth', 40);
         if (navigator.vibrate) navigator.vibrate(30);
       }
@@ -364,7 +364,7 @@ function missionFail(msg) {
 function retryWave() {
   $('failOv').classList.remove('show');
   G.points = G.waveStartPts; G.kills = G.waveStartKills; G.wave--;
-  G.jets = []; G.ebul = []; G.rockets = []; G.fx = []; G.lock = null; G.lockT = 0; G.locked = false;
+  G.jets = []; G.guns = []; G.flak = []; G.ebul = []; G.rockets = []; G.fx = []; G.lock = null; G.lockT = 0; G.locked = false;
   startWave();
 }
 function openMap() {
@@ -455,6 +455,75 @@ function drawMap() {
     const g = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.75);
     g.addColorStop(0, 'rgba(255,0,0,0)'); g.addColorStop(1, `rgba(255,0,0,${G.flash})`);
     c.fillStyle = g; c.fillRect(0, 0, W, H);
+  }
+}
+// ---------- ground flak guns (bombing runs) ----------
+// On a bombing run you're flying a route: the ground below scrolls past and anti-aircraft guns on it fire flak
+// up at you. They come up from ahead, pass underneath and drift away behind, so tilt down and knock them out.
+const GROUND = 500, FLY_SPEED = 90;
+function updateGround(dt) {
+  G.scroll += FLY_SPEED * dt;
+  const m = G.mission;
+  // guns stop appearing once you're past the target
+  G.gunSpawnT -= dt;
+  if (G.gunSpawnT <= 0 && G.guns.length < 2 + Math.floor(G.wave / 4) && m.t < m.zStart + m.zLen + 4) {
+    G.guns.push({ type: 'flak', T: TYPES.flak, ground: true, pos: [rand(-450, 450), rand(1300, 1600), -GROUND], vel: [0, -FLY_SPEED, 0],
+                  hp: TYPES.flak.hp * (1 + 0.08 * G.wave), maxHp: TYPES.flak.hp * (1 + 0.08 * G.wave), hitFlash: 0, hitsRecent: 0, fireT: rand(1.5, 3), flash: 0 });
+    G.gunSpawnT = Math.max(2.5, rand(5, 8) - 0.15 * G.wave);
+  }
+  for (let i = G.guns.length - 1; i >= 0; i--) {
+    const g = G.guns[i];
+    g.pos[1] -= FLY_SPEED * dt; g.hitFlash -= dt; g.flash -= dt;
+    if (g.pos[1] < -1500) { if (G.lock === g) { G.lock = null; G.lockT = 0; G.locked = false; } G.guns.splice(i, 1); continue; }
+    g.fireT -= dt;
+    if (g.fireT <= 0 && Math.hypot(g.pos[0], g.pos[1]) < 1350) {
+      g.fireT = rand(2.2, 4); g.flash = 0.15;
+      // flak shell climbs toward a point near you and bursts
+      const hit = Math.random() < Math.min(0.55, 0.3 + 0.01 * G.wave);
+      const aim = hit ? norm([rand(-1, 1), rand(-1, 1), rand(-1, 1)]).map(v => v * rand(8, 18)) : norm([rand(-1, 1), rand(-1, 1), rand(-0.5, 1)]).map(v => v * rand(45, 110));
+      const d = sub(aim, g.pos), dist = len(d);
+      G.flak.push({ pos: g.pos.slice(), vel: mul(norm(d), 600), life: dist / 600, hit });
+      noise(0.25, 220, 0.8, 0.12, 'lowpass', panOf(g.pos));
+    }
+  }
+  for (let i = G.flak.length - 1; i >= 0; i--) {
+    const s = G.flak[i]; s.life -= dt; s.pos = add(s.pos, mul(s.vel, dt));
+    if (s.life <= 0) {
+      G.fx.push({ k: 'flakburst', pos: s.pos.slice(), t: 0, max: 1.6 });
+      noise(0.5, 300, 0.6, s.hit ? 0.5 : 0.25, 'lowpass', panOf(s.pos));
+      if (s.hit && G.state === 'play') damage(4);
+      G.flak.splice(i, 1);
+    }
+  }
+}
+// moving field patches on the ground plane, so you can feel the bomber flying forward
+const PATCH = 220, patchCols = ['#5a7d3c', '#668a44', '#7b8c48', '#50703a', '#86884a', '#617f45'];
+function drawGround() {
+  const off = G.scroll % PATCH, base = Math.floor(G.scroll / PATCH);
+  for (let iy = -6; iy <= 7; iy++) {
+    for (let ix = -6; ix <= 6; ix++) {
+      const x0 = ix * PATCH, y0 = iy * PATCH - off;
+      const pts = [[x0, y0], [x0 + PATCH, y0], [x0 + PATCH, y0 + PATCH], [x0, y0 + PATCH]].map(([x, y]) => proj([x, y, -GROUND]));
+      if (pts.some(p => !p)) continue;
+      const h = Math.abs(Math.sin((ix * 12.9898 + (iy + base) * 78.233)) * 43758.5453) % 1;
+      ctx.fillStyle = patchCols[Math.floor(h * patchCols.length)];
+      ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath(); ctx.fill();
+    }
+  }
+}
+function drawGun(g, p) {
+  const s = Math.max(8, g.T.span * FOC / p.z);
+  ctx.fillStyle = g.hitFlash > 0 ? '#fff' : '#8b7d5c'; // sandbag ring
+  ctx.beginPath(); ctx.ellipse(p.x, p.y, s * 0.6, s * 0.45, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.fillStyle = g.hitFlash > 0 ? '#fff' : g.T.col;
+  ctx.beginPath(); ctx.ellipse(p.x, p.y, s * 0.35, s * 0.26, 0, 0, Math.PI * 2); ctx.fill();
+  ctx.strokeStyle = '#2a2d27'; ctx.lineWidth = Math.max(2, s * 0.09);
+  ctx.beginPath(); ctx.moveTo(p.x, p.y); ctx.lineTo(p.x + s * 0.15, p.y - s * 0.4); ctx.stroke();
+  if (g.flash > 0) { ctx.fillStyle = 'rgba(255,220,120,.95)'; ctx.beginPath(); ctx.arc(p.x + s * 0.15, p.y - s * 0.45, s * 0.25, 0, Math.PI * 2); ctx.fill(); }
+  if (g.hp < g.maxHp) {
+    const bw = Math.max(30, s * 0.8), frac = clamp(g.hp / g.maxHp, 0, 1);
+    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(p.x - bw / 2, p.y - s * 0.6 - 8, bw, 4);
+    ctx.fillStyle = '#b98cff'; ctx.fillRect(p.x - bw / 2, p.y - s * 0.6 - 8, bw * frac, 4);
   }
 }
 function makeJet(type) {
@@ -610,7 +679,7 @@ function shoot() {
   noise(0.06, 1700, 0.9, 0.22, 'bandpass', side ? 0.3 : -0.3);
   const dir = norm(add(F, add(mul(R, rand(-0.011, 0.011)), mul(U, rand(-0.011, 0.011)))));
   let best = null, bestD = 1e9;
-  for (const j of G.jets) {
+  for (const j of targets()) {
     const dist = len(j.pos), ang = angBetween(norm(j.pos), dir);
     const hitAng = Math.atan(j.T.span * 0.55 / dist) + 0.012;
     if (ang < hitAng && dist < bestD) { best = j; bestD = dist; }
@@ -626,8 +695,9 @@ function hitJet(j, dmg) {
   j.hp -= dmg; j.hitFlash = 0.08;
   if (j.hp <= 0) killJet(j);
 }
+const targets = () => G.guns.length ? G.jets.concat(G.guns) : G.jets;
 function killJet(j) {
-  const i = G.jets.indexOf(j); if (i >= 0) G.jets.splice(i, 1);
+  const list = j.ground ? G.guns : G.jets, i = list.indexOf(j); if (i >= 0) list.splice(i, 1);
   const big = j.type === 'boss';
   G.fx.push({ k: 'boom', pos: j.pos.slice(), t: 0, max: big ? 1.6 : 0.9, size: big ? 90 : 34 });
   for (let n = 0; n < (big ? 14 : 6); n++)
@@ -650,7 +720,7 @@ function explodeRocket(r, direct) {
   G.fx.push({ k: 'boom', pos: r.pos.slice(), t: 0, max: 0.8, size: radius * 0.8 });
   noise(0.7, 450, 0.5, 0.5, 'lowpass', panOf(r.pos));
   if (direct) hitJet(direct, dmg);
-  for (const j of G.jets.slice()) {
+  for (const j of targets()) {
     if (j === direct) continue;
     if (len(sub(j.pos, r.pos)) < radius) hitJet(j, dmg * 0.5);
   }
@@ -660,20 +730,20 @@ function updateRockets(dt) {
     const r = G.rockets[i]; r.life -= dt;
     const speed = Math.min(420, len(r.vel) + 600 * dt);
     let dir = norm(r.vel);
-    if (r.target && G.jets.includes(r.target)) {
+    if (r.target && r.target.hp > 0) {
       const want = norm(sub(r.target.pos, r.pos));
       dir = norm(add(dir, mul(sub(want, dir), Math.min(1, (r.strong ? 7 : 1.5) * dt))));
     }
     r.vel = mul(dir, speed); r.pos = add(r.pos, mul(r.vel, dt));
     if (Math.random() < 0.8) G.fx.push({ k: 'puff', pos: r.pos.slice(), t: 0, max: 0.7 });
     let hitJ = null;
-    for (const j of G.jets) if (len(sub(j.pos, r.pos)) < j.T.span * 0.6 + 6) { hitJ = j; break; }
+    for (const j of targets()) if (len(sub(j.pos, r.pos)) < j.T.span * 0.6 + 6) { hitJ = j; break; }
     if (hitJ || r.life <= 0) { explodeRocket(r, hitJ); G.rockets.splice(i, 1); }
   }
 }
 function updateLock(dt) {
   let best = null, bestA = 1e9;
-  for (const j of G.jets) {
+  for (const j of targets()) {
     const dist = len(j.pos);
     const a = angBetween(norm(j.pos), F) - Math.atan(j.T.span * 0.5 / dist);
     // keep the crosshair on or near the locked jet, or the lock is lost
@@ -710,7 +780,7 @@ function update(dt) {
     tone(160, 0.9, 0.2, 'sawtooth', 90);
   }
   for (const j of G.jets) updateJet(j, dt);
-  if (G.mission) updateMission(dt);
+  if (G.mission) { updateMission(dt); updateGround(dt); }
   if (G.state !== 'play') return;
 
   // on the map you've left the guns: no shooting, no rocket lock
@@ -811,6 +881,10 @@ function drawFx(f, p) {
     const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
     g.addColorStop(0, `rgba(255,250,200,${1 - k})`); g.addColorStop(0.4, `rgba(255,150,30,${0.9 * (1 - k)})`); g.addColorStop(1, 'rgba(80,60,50,0)');
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
+  } else if (f.k === 'flakburst') {
+    const rad = Math.max(4, (5 + 9 * Math.min(1, k * 3)) * FOC / p.z);
+    if (k < 0.12) { ctx.fillStyle = `rgba(255,210,110,${1 - k / 0.12})`; ctx.beginPath(); ctx.arc(p.x, p.y, rad * 0.7, 0, Math.PI * 2); ctx.fill(); }
+    ctx.fillStyle = `rgba(35,32,30,${0.75 * (1 - k)})`; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
   } else if (f.k === 'bomb') {
     const s = Math.max(2, 1.6 * FOC / p.z);
     ctx.fillStyle = '#1b1b1b'; ctx.beginPath(); ctx.ellipse(p.x, p.y, s * 0.6, s, 0, 0, Math.PI * 2); ctx.fill();
@@ -900,8 +974,10 @@ function render() {
   ctx.clearRect(0, 0, W, H);
   if (!camOn) drawSky();
   if (!G) return;
+  if (G.mission && !camOn) drawGround();
   const items = [];
   for (const j of G.jets) { const p = proj(j.pos); if (p) items.push([p.z, () => drawJet(j, p)]); }
+  for (const g of G.guns) { const p = proj(g.pos); if (p) items.push([p.z, () => drawGun(g, p)]); }
   for (const f of G.fx) { const p = proj(f.pos); if (p) items.push([p.z, () => drawFx(f, p)]); }
   items.sort((a, b) => b[0] - a[0]).forEach(i => i[1]());
   // rockets
@@ -916,6 +992,10 @@ function render() {
     if (!p1 || !p2) continue;
     ctx.strokeStyle = 'rgba(255,70,50,.95)'; ctx.lineWidth = clamp(1.5 * FOC / p1.z, 1.5, 6);
     ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+  }
+  for (const s of G.flak) {
+    const p = proj(s.pos); if (!p) continue;
+    ctx.fillStyle = 'rgba(255,200,120,.9)'; ctx.beginPath(); ctx.arc(p.x, p.y, 2.2, 0, Math.PI * 2); ctx.fill();
   }
   // tracers converge on the crosshair
   for (const t of G.tracers) {
@@ -959,6 +1039,13 @@ function drawRadar() {
     const danger = j.st === 'attack' && len(j.pos) < 480;
     rctx.fillStyle = j.fireFlash > 0 ? '#ffffff' : danger ? '#ff3b3b' : '#ffa31a'; // same dot for every jet, boss included
     rctx.beginPath(); rctx.arc(px, py, 3.2, 0, Math.PI * 2); rctx.fill();
+  }
+  for (const g of G.guns) {
+    const x = dot(g.pos, rh), y = dot(g.pos, fh);
+    let sc = r / RANGE; const d = Math.hypot(x, y);
+    if (d * sc > r - 4) sc = (r - 4) / d;
+    rctx.fillStyle = g.flash > 0 ? '#ffffff' : '#b98cff'; // ground guns: purple squares
+    rctx.fillRect(c + x * sc - 3, c - y * sc - 3, 6, 6);
   }
   rctx.fillStyle = '#fff';
   rctx.beginPath(); rctx.moveTo(c, c - 5); rctx.lineTo(c + 4, c + 4); rctx.lineTo(c - 4, c + 4); rctx.closePath(); rctx.fill();
