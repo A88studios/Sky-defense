@@ -204,15 +204,16 @@ const panOf = p => clamp(dot(norm(p), R), -1, 1);
 
 // ---------- game data ----------
 const TYPES = {
-  fighter:     { hp: 24,  spd: 72,  turn: 1.1, span: 22, pts: 10,  col: '#9aa7b4', burst: 6,  dmg: 4, acc: 0.33 },
-  interceptor: { hp: 16,  spd: 102, turn: 1.5, span: 18, pts: 15,  col: '#c9b27a', burst: 5,  dmg: 3, acc: 0.28 },
-  boss:        { hp: 420, spd: 46,  turn: 0.6, span: 72, pts: 150, col: '#5f6e55', burst: 16, dmg: 5, acc: 0.38 }
+  fighter:     { hp: 24,  spd: 72,  turn: 1.1, span: 22, pts: 10,  col: '#9aa7b4', burst: 6,  dmg: 4, acc: 0.33, evade: 0 },   // basic jets don't dodge
+  interceptor: { hp: 16,  spd: 102, turn: 1.5, span: 18, pts: 15,  col: '#c9b27a', burst: 5,  dmg: 3, acc: 0.28, evade: 0.9 },
+  boss:        { hp: 420, spd: 46,  turn: 0.6, span: 72, pts: 150, col: '#5f6e55', burst: 16, dmg: 5, acc: 0.38, evade: 0.3 }
 };
 const gunMult = () => 1 + 0.3 * G.gunL;
 const rktMult = () => 1 + 0.35 * G.rktL;
 const incMult = () => 1 + 0.25 * G.incL;
 const ROCKETS_PER_WAVE = 5;
-const LOCK_TIME = 0.35;
+const JET_SPEED = 1.25; // all planes 25% faster
+const LOCK_TIME = 0.46; // 30% longer than 0.35
 
 let G = null, camOn = false, firing = false;
 
@@ -246,7 +247,7 @@ function makeJet(type) {
   const pos = [Math.sin(a) * 950, Math.cos(a) * 950, rand(150, 300)];
   const side = a + Math.PI + rand(-0.6, 0.6);
   return { type, T, pos, vel: mul([Math.sin(side), Math.cos(side), 0], T.spd), hp: T.hp * hpScale, maxHp: T.hp * hpScale,
-           spd: T.spd * (1 + 0.02 * Math.min(w, 15)), st: 'cruise', t: rand(1, 3.5), wp: null, shots: T.burst, fireT: 0, hitFlash: 0 };
+           spd: T.spd * JET_SPEED * (1 + 0.02 * Math.min(w, 15)), st: 'cruise', t: rand(1, 3.5), wp: null, shots: T.burst, fireT: 0, hitFlash: 0, evadeT: 0, evadeCD: rand(0.5, 1.5), evadeDir: null };
 }
 function randWp() { const a = rand(0, Math.PI * 2), r = rand(350, 600); return [Math.sin(a) * r, Math.cos(a) * r, rand(120, 280)]; }
 
@@ -274,8 +275,25 @@ function updateJet(j, dt) {
     desired = norm(sub(j.wp, j.pos));
     if (j.t <= 0) { j.st = 'cruise'; j.t = rand(1.2, 3.5); j.wp = null; }
   }
+  // evasive manoeuvres: a jet that senses your lock-on may break hard and drop flares
+  j.evadeCD -= dt; j.evadeT -= dt;
+  if (G.lock === j && G.lockT > 0.15 && j.evadeT <= 0 && j.evadeCD <= 0) {
+    j.evadeCD = rand(2, 3.5);
+    if (Math.random() < j.T.evade) {
+      j.evadeT = rand(0.8, 1.3);
+      const v = norm(j.vel), side = norm(cross(v, [0, 0, 1]));
+      j.evadeDir = norm(add(mul(side, Math.random() < 0.5 ? 1 : -1), [0, 0, rand(-0.5, 0.8)]));
+      tone(900, 0.15, 0.06, 'triangle', 500, panOf(j.pos));
+    }
+  }
+  let turnBoost = 1;
+  if (j.evadeT > 0 && j.evadeDir) {
+    desired = norm(add(desired, mul(j.evadeDir, 2)));
+    turnBoost = 2.6;
+    if (Math.random() < 0.5) G.fx.push({ k: 'flare', pos: j.pos.slice(), vel: add(mul(j.vel, 0.2), [rand(-15, 15), rand(-15, 15), -20]), t: 0, max: 1.2 });
+  }
   if (j.pos[2] < 45) desired = norm([desired[0], desired[1], Math.abs(desired[2]) + 0.6]);
-  const dir = norm(j.vel), k = Math.min(1, j.T.turn * dt * 1.6);
+  const dir = norm(j.vel), k = Math.min(1, j.T.turn * dt * 1.6 * turnBoost);
   j.vel = mul(norm(add(dir, mul(sub(desired, dir), k))), j.spd);
   j.pos = add(j.pos, mul(j.vel, dt));
 }
@@ -355,7 +373,7 @@ function updateRockets(dt) {
     let dir = norm(r.vel);
     if (r.target && G.jets.includes(r.target)) {
       const want = norm(sub(r.target.pos, r.pos));
-      dir = norm(add(dir, mul(sub(want, dir), Math.min(1, (r.strong ? 7 : 3.5) * dt))));
+      dir = norm(add(dir, mul(sub(want, dir), Math.min(1, (r.strong ? 7 : 1.5) * dt))));
     }
     r.vel = mul(dir, speed); r.pos = add(r.pos, mul(r.vel, dt));
     if (Math.random() < 0.8) G.fx.push({ k: 'puff', pos: r.pos.slice(), t: 0, max: 0.7 });
@@ -369,7 +387,8 @@ function updateLock(dt) {
   for (const j of G.jets) {
     const dist = len(j.pos);
     const a = angBetween(norm(j.pos), F) - Math.atan(j.T.span * 0.5 / dist);
-    const cone = j === G.lock ? 0.3 : 0.2; // easier to grab, harder to lose
+    // keep the crosshair on or near the locked jet, or the lock is lost
+    const cone = j === G.lock ? 0.22 : 0.14;
     if (a < cone && a < bestA && dot(j.pos, F) > 0) { best = j; bestA = a; }
   }
   if (best && best === G.lock) G.lockT += dt;
@@ -395,6 +414,9 @@ function update(dt) {
   if (G.bossPending && !G.toSpawn.length && G.jets.length <= 1) {
     G.bossPending = false;
     G.jets.push(makeJet('boss'));
+    // escorts arrive with the boss from other directions
+    const esc = 3 + Math.floor(G.wave / 5);
+    for (let i = 0; i < esc; i++) G.jets.push(makeJet(Math.random() < 0.5 ? 'interceptor' : 'fighter'));
     banner('<span style="color:#ff6b6b">BOSS INCOMING</span>');
     tone(160, 0.9, 0.2, 'sawtooth', 90);
   }
@@ -420,6 +442,7 @@ function updateFx(dt) {
   for (let i = G.fx.length - 1; i >= 0; i--) {
     const f = G.fx[i]; f.t += dt;
     if (f.k === 'txt') f.pos[2] += 25 * dt;
+    if (f.k === 'flare') f.pos = add(f.pos, mul(f.vel, dt));
     if (f.k === 'debris') { f.vel[2] -= 30 * dt; f.pos = add(f.pos, mul(f.vel, dt)); }
     if (f.t > f.max) G.fx.splice(i, 1);
   }
@@ -500,6 +523,10 @@ function drawFx(f, p) {
     ctx.fillStyle = `rgba(220,220,220,${0.6 * (1 - k)})`; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
   } else if (f.k === 'spark') {
     ctx.fillStyle = `rgba(255,240,120,${1 - k})`; ctx.beginPath(); ctx.arc(p.x, p.y, 4 + 4 * (1 - k), 0, Math.PI * 2); ctx.fill();
+  } else if (f.k === 'flare') {
+    const rad = Math.max(2, 3 * FOC / p.z) * (1 - k * 0.5);
+    ctx.fillStyle = `rgba(255,255,230,${1 - k})`; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = `rgba(255,160,60,${0.5 * (1 - k)})`; ctx.beginPath(); ctx.arc(p.x, p.y, rad * 2.2, 0, Math.PI * 2); ctx.fill();
   } else if (f.k === 'debris') {
     ctx.fillStyle = `rgba(60,50,45,${1 - k})`; const s = Math.max(2, 2.5 * FOC / p.z); ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
   } else if (f.k === 'txt') {
@@ -540,7 +567,7 @@ function drawArrows() {
     const danger = j.st === 'attack' && len(j.pos) < 480;
     ctx.save(); ctx.translate(x, y); ctx.rotate(a);
     ctx.fillStyle = danger ? '#ff3b3b' : '#ffa31a'; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 2;
-    const sz = j.type === 'boss' ? 20 : 14;
+    const sz = 14; // same arrow for every jet, so you have to find the boss yourself
     ctx.beginPath(); ctx.moveTo(sz, 0); ctx.lineTo(-sz * 0.7, sz * 0.75); ctx.lineTo(-sz * 0.35, 0); ctx.lineTo(-sz * 0.7, -sz * 0.75); ctx.closePath();
     ctx.fill(); ctx.stroke(); ctx.restore();
   }
