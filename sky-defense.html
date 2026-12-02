@@ -1,0 +1,783 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="theme-color" content="#0b1424">
+<title>Sky Defense</title>
+<style>
+html,body{margin:0;height:100%;overflow:hidden;background:#000;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;color:#fff}
+#cam{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;display:none}
+#c{position:fixed;inset:0;width:100%;height:100%;display:block}
+.hud{position:fixed;left:0;right:0;top:0;padding:calc(env(safe-area-inset-top) + 8px) 12px 8px;display:none;gap:12px;align-items:center;pointer-events:none;font-weight:700;text-shadow:0 1px 3px #000;z-index:5}
+.bars{width:150px}
+.bar{height:9px;background:rgba(0,0,0,.5);border-radius:5px;overflow:hidden;margin:3px 0;border:1px solid rgba(255,255,255,.35)}
+.bar i{display:block;height:100%;width:100%;transition:width .1s}
+#hp i{background:#ff4d4d}#sh i{background:#4fc3f7}
+.stat{font-size:14px;white-space:nowrap}
+#pauseBtn{pointer-events:auto;margin-left:auto;width:42px;height:42px;border-radius:10px;border:1px solid rgba(255,255,255,.45);background:rgba(0,0,0,.45);color:#fff;font-size:18px;font-weight:900}
+.fire{position:fixed;bottom:calc(env(safe-area-inset-bottom) + max(56px, 14vh));width:100px;height:100px;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;border-radius:50%;border:3px solid rgba(255,255,255,.75);background:rgba(0,0,0,.35);color:#fff;font-weight:800;font-size:15px;display:none;touch-action:none;z-index:5;line-height:1.2}
+#gunBtn{left:calc(env(safe-area-inset-left) + 34px)}#rktBtn{right:calc(env(safe-area-inset-right) + 34px)}
+#camBtn{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 60px);display:none;z-index:7;padding:12px 18px;border-radius:12px;border:0;background:#ffb020;color:#111;font-weight:800;font-size:16px}
+.fire.on{background:rgba(255,170,40,.6)}
+#rktBtn.ready{border-color:#5f5;box-shadow:0 0 20px #5f5}
+#rktBtn small{display:block;font-size:12px;opacity:.85}
+.ov{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(5,10,20,.85);z-index:10;padding:20px;box-sizing:border-box;overflow:auto}
+.ov.show{display:flex}
+.panel{max-width:420px;width:100%;text-align:center;margin:auto}
+h1{font-size:42px;margin:0 0 6px;letter-spacing:3px;color:#ffcf40;text-shadow:0 0 18px rgba(255,180,0,.5)}
+h2{margin:0 0 8px;color:#ffcf40}
+p{color:#cfd8e3;line-height:1.45;font-size:15px}
+.btn{display:block;width:100%;padding:15px;margin:10px 0;border-radius:12px;border:0;background:#ffb020;color:#111;font-size:17px;font-weight:800}
+.btn.alt{background:#2b3a52;color:#fff}
+.up{display:flex;align-items:center;justify-content:space-between;gap:10px;background:#16223a;border-radius:12px;padding:10px 12px;margin:8px 0;text-align:left}
+.up b{display:block}.up small{color:#9fb0c8}
+.up button{padding:11px 12px;border-radius:10px;border:0;background:#ffb020;font-weight:800;min-width:88px;font-size:15px}
+.up button:disabled{background:#4a4f58;color:#999}
+.pts{font-size:20px;font-weight:800;color:#ffcf40;margin:6px 0 4px}
+#banner{position:fixed;left:0;right:0;top:28%;text-align:center;font-size:34px;font-weight:900;color:#ffcf40;text-shadow:0 2px 8px #000;pointer-events:none;opacity:0;transition:opacity .4s;z-index:6;padding:0 16px}
+</style>
+</head>
+<body>
+<video id="cam" playsinline muted autoplay></video>
+<canvas id="c"></canvas>
+
+<div class="hud" id="hud">
+  <div class="bars">
+    <div class="bar" id="hp"><i></i></div>
+    <div class="bar" id="sh"><i></i></div>
+  </div>
+  <div class="stat" id="waveTxt">Wave 1</div>
+  <div class="stat" id="ptsTxt">0 pts</div>
+  <button id="pauseBtn">II</button>
+</div>
+<button class="fire" id="gunBtn">GUNS</button>
+<button class="fire" id="rktBtn">ROCKET<small id="rktCount">5</small></button>
+<div id="banner"></div>
+<button id="camBtn">Camera off. Tap to turn it back on</button>
+
+<div class="ov show" id="startOv"><div class="panel">
+  <h1>SKY DEFENSE</h1>
+  <p>You're the anti-aircraft turret. Stand in one spot and turn with your phone to aim. Jets will strafe you from every direction — the arrows at the screen edge show where they are.</p>
+  <p><b>Hold GUNS</b> to fire the twin barrels. Keep a jet near the crosshair until the ring says <b>LOCKED</b>, then tap <b>ROCKET</b>.</p>
+  <button class="btn" id="startCam">Start with camera</button>
+  <button class="btn alt" id="startSky">Start without camera</button>
+  <p style="font-size:13px">On a computer: drag to aim, Space for guns, R for rockets.</p>
+</div></div>
+
+<div class="ov" id="shopOv"><div class="panel">
+  <h2 id="shopTitle">Wave cleared!</h2>
+  <div class="pts" id="shopPts">0 pts</div>
+  <div id="shopList"></div>
+  <button class="btn" id="nextWave">Next wave</button>
+</div></div>
+
+<div class="ov" id="pauseOv"><div class="panel">
+  <h2>Paused</h2>
+  <p id="aimMode"></p>
+  <button class="btn" id="resumeBtn">Resume</button>
+  <button class="btn alt" id="orientBtn">Switch to portrait</button>
+  <button class="btn alt" id="restartBtn">Restart</button>
+</div></div>
+
+<div class="ov" id="overOv"><div class="panel">
+  <h1 style="font-size:34px">SHOT DOWN</h1>
+  <p id="overTxt"></p>
+  <button class="btn" id="againBtn">Play again</button>
+</div></div>
+
+<script>
+(() => {
+"use strict";
+const $ = id => document.getElementById(id);
+const cv = $('c'), ctx = cv.getContext('2d'), video = $('cam');
+let W, H, DPR, FOC;
+function resize() {
+  DPR = Math.min(2, window.devicePixelRatio || 1);
+  W = innerWidth; H = innerHeight;
+  cv.width = W * DPR; cv.height = H * DPR;
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  FOC = Math.max(W, H) / 1.45;
+}
+addEventListener('resize', resize); resize();
+
+// ---------- vector helpers ----------
+const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+const sub = (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
+const mul = (a, s) => [a[0] * s, a[1] * s, a[2] * s];
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const len = a => Math.hypot(a[0], a[1], a[2]);
+const norm = a => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const lerpV = (a, b, t) => add(a, mul(sub(b, a), t));
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+const rand = (a, b) => a + Math.random() * (b - a);
+const angBetween = (a, b) => Math.acos(clamp(dot(a, b), -1, 1));
+
+// ---------- aiming: phone orientation or drag ----------
+// World: x = east, y = north, z = up. Player sits at the origin.
+let F = [0, 1, 0], R = [1, 0, 0], U = [0, 0, 1];
+let oriM = null, lastOri = 0, yaw = 0, pitch = 0.15;
+const D2R = Math.PI / 180;
+addEventListener('deviceorientation', e => {
+  if (e.alpha == null && e.beta == null) return;
+  const a = (e.alpha || 0) * D2R, b = (e.beta || 0) * D2R, g = (e.gamma || 0) * D2R;
+  const cA = Math.cos(a), sA = Math.sin(a), cB = Math.cos(b), sB = Math.sin(b), cG = Math.cos(g), sG = Math.sin(g);
+  oriM = [
+    cA * cG - sA * sB * sG, -cB * sA, cG * sA * sB + cA * sG,
+    cG * sA + cA * sB * sG, cA * cB, sA * sG - cA * cG * sB,
+    -cB * sG, sB, cB * cG
+  ];
+  lastOri = performance.now();
+});
+const usingGyro = () => oriM && performance.now() - lastOri < 1500;
+function screenAngle() {
+  if (screen.orientation && typeof screen.orientation.angle === 'number') return screen.orientation.angle;
+  return window.orientation || 0;
+}
+const mv = (m, v) => [m[0] * v[0] + m[1] * v[1] + m[2] * v[2], m[3] * v[0] + m[4] * v[1] + m[5] * v[2], m[6] * v[0] + m[7] * v[1] + m[8] * v[2]];
+function updateBasis() {
+  let f, u;
+  if (usingGyro()) {
+    const th = screenAngle() * D2R;
+    f = mv(oriM, [0, 0, -1]);                         // rear camera direction
+    u = mv(oriM, [Math.sin(th), Math.cos(th), 0]);    // screen "up"
+    F = norm(lerpV(F, f, 0.45)); U = norm(lerpV(U, u, 0.45));
+  } else {
+    F = [Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)];
+    const r = [Math.cos(yaw), -Math.sin(yaw), 0];
+    U = cross(r, F);
+  }
+  R = norm(cross(F, U)); U = norm(cross(R, F));
+}
+function proj(p) {
+  const z = dot(p, F);
+  if (z < 1) return null;
+  return { x: W / 2 + dot(p, R) / z * FOC, y: H / 2 - dot(p, U) / z * FOC, z };
+}
+// drag aiming (computer, or phone without motion sensors)
+let drag = null;
+cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, id: e.pointerId }; });
+addEventListener('pointermove', e => {
+  if (!drag || e.pointerId !== drag.id) return;
+  yaw += (e.clientX - drag.x) * 0.0045; pitch = clamp(pitch - (e.clientY - drag.y) * 0.0045, -1.2, 1.45);
+  drag.x = e.clientX; drag.y = e.clientY;
+});
+addEventListener('pointerup', e => { if (drag && e.pointerId === drag.id) drag = null; });
+addEventListener('pointercancel', () => drag = null);
+
+// ---------- audio ----------
+let AC = null, master = null, noiseBuf = null;
+function initAudio() {
+  try {
+    AC = new (window.AudioContext || window.webkitAudioContext)();
+    master = AC.createGain(); master.gain.value = 0.5; master.connect(AC.destination);
+    noiseBuf = AC.createBuffer(1, AC.sampleRate, AC.sampleRate);
+    const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    if (AC.resume) AC.resume();
+  } catch (e) { AC = null; }
+}
+function out(node, pan) {
+  if (AC.createStereoPanner) { const p = AC.createStereoPanner(); p.pan.value = clamp(pan || 0, -1, 1); node.connect(p); p.connect(master); }
+  else node.connect(master);
+}
+function noise(dur, freq, q, vol, type, pan) {
+  if (!AC) return;
+  const t = AC.currentTime, s = AC.createBufferSource(), f = AC.createBiquadFilter(), g = AC.createGain();
+  s.buffer = noiseBuf; f.type = type || 'bandpass'; f.frequency.value = freq; f.Q.value = q;
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  s.connect(f); f.connect(g); out(g, pan);
+  s.start(t, Math.random() * 0.4); s.stop(t + dur + 0.05);
+}
+function tone(freq, dur, vol, type, slideTo, pan) {
+  if (!AC) return;
+  const t = AC.currentTime, o = AC.createOscillator(), g = AC.createGain();
+  o.type = type || 'square'; o.frequency.setValueAtTime(freq, t);
+  if (slideTo) o.frequency.exponentialRampToValueAtTime(slideTo, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g); out(g, pan); o.start(t); o.stop(t + dur + 0.05);
+}
+const panOf = p => clamp(dot(norm(p), R), -1, 1);
+
+// ---------- game data ----------
+const TYPES = {
+  fighter:     { hp: 24,  spd: 72,  turn: 1.1, span: 22, pts: 10,  col: '#9aa7b4', burst: 6,  dmg: 4, acc: 0.33 },
+  interceptor: { hp: 16,  spd: 102, turn: 1.5, span: 18, pts: 15,  col: '#c9b27a', burst: 5,  dmg: 3, acc: 0.28 },
+  boss:        { hp: 420, spd: 46,  turn: 0.6, span: 72, pts: 150, col: '#5f6e55', burst: 16, dmg: 5, acc: 0.38 }
+};
+const gunMult = () => 1 + 0.3 * G.gunL;
+const rktMult = () => 1 + 0.35 * G.rktL;
+const incMult = () => 1 + 0.25 * G.incL;
+const ROCKETS_PER_WAVE = 5;
+
+let G = null, camOn = false, firing = false;
+
+function newGame() {
+  G = { wave: 0, hp: 100, maxHp: 100, shield: 50, maxSh: 50, lastHit: -9, points: 0, gunL: 0, rktL: 0, incL: 0,
+        jets: [], ebul: [], rockets: [], fx: [], tracers: [], toSpawn: [], spawnT: 0,
+        rkts: ROCKETS_PER_WAVE, rktCD: 0, gunCD: 0, barrel: 0, recoil: [0, 0],
+        lock: null, lockT: 0, locked: false, t: 0, state: 'play', flash: 0, kills: 0, clearT: 0 };
+}
+function startWave() {
+  G.wave++; G.rkts = ROCKETS_PER_WAVE; G.toSpawn = []; G.spawnT = 1.2; G.clearT = 0;
+  const w = G.wave;
+  if (w % 5 === 0) {
+    G.toSpawn.push('boss');
+    for (let i = 0; i < Math.floor(w / 2); i++) G.toSpawn.push(w >= 3 && Math.random() < 0.35 ? 'interceptor' : 'fighter');
+    banner('WAVE ' + w + '<br><span style="font-size:22px;color:#ff6b6b">BOSS INCOMING</span>');
+  } else {
+    const n = Math.min(26, 3 + w * 2);
+    for (let i = 0; i < n; i++) G.toSpawn.push(w >= 3 && Math.random() < 0.3 ? 'interceptor' : 'fighter');
+    banner('WAVE ' + w);
+  }
+  G.state = 'play';
+  $('waveTxt').textContent = 'Wave ' + w;
+}
+function makeJet(type) {
+  const T = TYPES[type], a = rand(0, Math.PI * 2), w = G.wave;
+  const hpScale = type === 'boss' ? w / 5 : 1 + 0.08 * (w - 1);
+  const pos = [Math.sin(a) * 950, Math.cos(a) * 950, rand(150, 300)];
+  const side = a + Math.PI + rand(-0.6, 0.6);
+  return { type, T, pos, vel: mul([Math.sin(side), Math.cos(side), 0], T.spd), hp: T.hp * hpScale, maxHp: T.hp * hpScale,
+           spd: T.spd * (1 + 0.02 * Math.min(w, 15)), st: 'cruise', t: rand(1, 3.5), wp: null, shots: T.burst, fireT: 0, hitFlash: 0 };
+}
+function randWp() { const a = rand(0, Math.PI * 2), r = rand(350, 600); return [Math.sin(a) * r, Math.cos(a) * r, rand(120, 280)]; }
+
+function updateJet(j, dt) {
+  j.t -= dt; j.hitFlash -= dt;
+  const toP = sub([0, 0, 12], j.pos), dist = len(toP);
+  let desired;
+  if (j.st === 'cruise') {
+    if (!j.wp || len(sub(j.wp, j.pos)) < 100) j.wp = randWp();
+    desired = norm(sub(j.wp, j.pos));
+    if (j.t <= 0) { j.st = 'attack'; j.shots = j.T.burst; }
+  } else if (j.st === 'attack') {
+    desired = norm(toP);
+    const ang = angBetween(norm(j.vel), desired);
+    if (dist < 400 && ang < 0.35) {
+      j.fireT -= dt;
+      if (j.fireT <= 0 && j.shots > 0) { fireEnemy(j); j.shots--; j.fireT = j.type === 'boss' ? 0.07 : 0.09; }
+    }
+    if (dist < (j.type === 'boss' ? 170 : 95)) {
+      j.st = 'pullup'; j.t = 2.6;
+      const h = norm([j.vel[0], j.vel[1], 0.0001]);
+      j.wp = [h[0] * 650, h[1] * 650, rand(220, 320)];
+    }
+  } else {
+    desired = norm(sub(j.wp, j.pos));
+    if (j.t <= 0) { j.st = 'cruise'; j.t = rand(1.2, 3.5); j.wp = null; }
+  }
+  if (j.pos[2] < 45) desired = norm([desired[0], desired[1], Math.abs(desired[2]) + 0.6]);
+  const dir = norm(j.vel), k = Math.min(1, j.T.turn * dt * 1.6);
+  j.vel = mul(norm(add(dir, mul(sub(desired, dir), k))), j.spd);
+  j.pos = add(j.pos, mul(j.vel, dt));
+}
+function fireEnemy(j) {
+  const hit = Math.random() < Math.min(0.6, j.T.acc + 0.01 * G.wave);
+  let target = [0, 0, 0];
+  if (!hit) { const m = norm([rand(-1, 1), rand(-1, 1), rand(-1, 1)]); target = mul(m, rand(14, 30)); }
+  const d = sub(target, j.pos), dist = len(d);
+  G.ebul.push({ pos: j.pos.slice(), vel: mul(norm(d), 450), hit, dmg: j.T.dmg, life: dist / 450 });
+  if (Math.random() < 0.5) noise(0.05, 2600, 2, 0.05, 'bandpass', panOf(j.pos));
+}
+function damage(n) {
+  G.lastHit = G.t; G.flash = 0.4;
+  const s = Math.min(G.shield, n); G.shield -= s; n -= s; G.hp -= n;
+  noise(0.15, 320, 1, 0.35, 'lowpass');
+  if (navigator.vibrate) navigator.vibrate(n > 0 ? 40 : 15);
+  if (G.hp <= 0) { G.hp = 0; gameOver(); }
+}
+
+// ---------- player weapons ----------
+function barrelTip(side) { return side === 0 ? { x: W * 0.27, y: H * 0.76 } : { x: W * 0.73, y: H * 0.76 }; }
+function shoot() {
+  const side = G.barrel; G.barrel ^= 1; G.recoil[side] = 1;
+  const tip = barrelTip(side);
+  G.tracers.push({ x0: tip.x, y0: tip.y, t: 0 });
+  noise(0.06, 1700, 0.9, 0.22, 'bandpass', side ? 0.3 : -0.3);
+  const dir = norm(add(F, add(mul(R, rand(-0.011, 0.011)), mul(U, rand(-0.011, 0.011)))));
+  let best = null, bestD = 1e9;
+  for (const j of G.jets) {
+    const dist = len(j.pos), ang = angBetween(norm(j.pos), dir);
+    const hitAng = Math.atan(j.T.span * 0.55 / dist) + 0.012;
+    if (ang < hitAng && dist < bestD) { best = j; bestD = dist; }
+  }
+  if (best) {
+    G.fx.push({ k: 'spark', pos: add(best.pos, [rand(-3, 3), rand(-3, 3), rand(-3, 3)]), t: 0, max: 0.15 });
+    hitJet(best, 3 * gunMult());
+  }
+}
+function hitJet(j, dmg) {
+  if (j.hp <= 0) return;
+  j.hp -= dmg; j.hitFlash = 0.08;
+  if (j.hp <= 0) killJet(j);
+}
+function killJet(j) {
+  const i = G.jets.indexOf(j); if (i >= 0) G.jets.splice(i, 1);
+  const big = j.type === 'boss';
+  G.fx.push({ k: 'boom', pos: j.pos.slice(), t: 0, max: big ? 1.6 : 0.9, size: big ? 90 : 34 });
+  for (let n = 0; n < (big ? 14 : 6); n++)
+    G.fx.push({ k: 'debris', pos: j.pos.slice(), vel: add(mul(j.vel, 0.4), [rand(-40, 40), rand(-40, 40), rand(-10, 50)]), t: 0, max: rand(1, 2) });
+  const pts = Math.round(j.T.pts * incMult());
+  G.points += pts; G.kills++;
+  G.fx.push({ k: 'txt', pos: add(j.pos, [0, 0, 10]), text: '+' + pts, t: 0, max: 1.1 });
+  noise(big ? 1.6 : 0.8, 380, 0.5, big ? 0.9 : 0.6, 'lowpass', panOf(j.pos));
+  tone(big ? 70 : 110, big ? 1 : 0.4, 0.25, 'sawtooth', 35, panOf(j.pos));
+  if (G.lock === j) { G.lock = null; G.lockT = 0; G.locked = false; }
+}
+function fireRocket() {
+  if (!G || G.state !== 'play' || G.rktCD > 0 || G.rkts <= 0) return;
+  G.rkts--; G.rktCD = 0.7;
+  G.rockets.push({ pos: add(mul(F, 3), mul(U, -1)), vel: mul(F, 80), target: G.locked ? G.lock : null, life: 5 });
+  noise(0.6, 700, 0.7, 0.35, 'lowpass'); tone(300, 0.5, 0.12, 'sawtooth', 900);
+}
+function explodeRocket(r, direct) {
+  const radius = 40 * (1 + 0.15 * G.rktL), dmg = 45 * rktMult();
+  G.fx.push({ k: 'boom', pos: r.pos.slice(), t: 0, max: 0.8, size: radius * 0.8 });
+  noise(0.7, 450, 0.5, 0.5, 'lowpass', panOf(r.pos));
+  if (direct) hitJet(direct, dmg);
+  for (const j of G.jets.slice()) {
+    if (j === direct) continue;
+    if (len(sub(j.pos, r.pos)) < radius) hitJet(j, dmg * 0.5);
+  }
+}
+function updateRockets(dt) {
+  for (let i = G.rockets.length - 1; i >= 0; i--) {
+    const r = G.rockets[i]; r.life -= dt;
+    const speed = Math.min(270, len(r.vel) + 320 * dt);
+    let dir = norm(r.vel);
+    if (r.target && G.jets.includes(r.target)) {
+      const want = norm(sub(r.target.pos, r.pos));
+      dir = norm(add(dir, mul(sub(want, dir), Math.min(1, 4.5 * dt))));
+    }
+    r.vel = mul(dir, speed); r.pos = add(r.pos, mul(r.vel, dt));
+    if (Math.random() < 0.8) G.fx.push({ k: 'puff', pos: r.pos.slice(), t: 0, max: 0.7 });
+    let hitJ = null;
+    for (const j of G.jets) if (len(sub(j.pos, r.pos)) < j.T.span * 0.6 + 6) { hitJ = j; break; }
+    if (hitJ || r.life <= 0) { explodeRocket(r, hitJ); G.rockets.splice(i, 1); }
+  }
+}
+function updateLock(dt) {
+  let best = null, bestA = 1e9;
+  for (const j of G.jets) {
+    const dist = len(j.pos);
+    const a = angBetween(norm(j.pos), F) - Math.atan(j.T.span * 0.5 / dist);
+    if (a < 0.12 && a < bestA && dot(j.pos, F) > 0) { best = j; bestA = a; }
+  }
+  if (best && best === G.lock) G.lockT += dt;
+  else { G.lock = best; G.lockT = 0; }
+  const was = G.locked;
+  G.locked = !!G.lock && G.lockT >= 0.9;
+  if (G.locked && !was) tone(1300, 0.09, 0.12, 'square');
+}
+
+// ---------- main update ----------
+function update(dt) {
+  G.t += dt; G.flash = Math.max(0, G.flash - dt);
+  G.gunCD -= dt; G.rktCD -= dt;
+  G.recoil[0] = Math.max(0, G.recoil[0] - dt * 10); G.recoil[1] = Math.max(0, G.recoil[1] - dt * 10);
+  if (G.t - G.lastHit > 3) G.shield = Math.min(G.maxSh, G.shield + 12 * dt);
+
+  // spawning
+  const maxAlive = 3 + Math.floor(G.wave / 2);
+  G.spawnT -= dt;
+  if (G.toSpawn.length && G.spawnT <= 0 && G.jets.length < maxAlive) {
+    G.jets.push(makeJet(G.toSpawn.shift())); G.spawnT = rand(0.8, 2.2);
+  }
+  for (const j of G.jets) updateJet(j, dt);
+
+  if (firing && G.gunCD <= 0) { G.gunCD = 1 / 12; shoot(); }
+  updateRockets(dt);
+  updateLock(dt);
+
+  for (let i = G.ebul.length - 1; i >= 0; i--) {
+    const b = G.ebul[i]; b.life -= dt; b.pos = add(b.pos, mul(b.vel, dt));
+    if (b.life <= 0) { if (b.hit && G.state === 'play') damage(b.dmg); G.ebul.splice(i, 1); }
+  }
+  if (G.state !== 'play') return;
+
+  // wave clear
+  if (!G.toSpawn.length && !G.jets.length) {
+    G.clearT += dt;
+    if (G.clearT > 1.3) openShop();
+  }
+}
+function updateFx(dt) {
+  for (let i = G.fx.length - 1; i >= 0; i--) {
+    const f = G.fx[i]; f.t += dt;
+    if (f.k === 'txt') f.pos[2] += 25 * dt;
+    if (f.k === 'debris') { f.vel[2] -= 30 * dt; f.pos = add(f.pos, mul(f.vel, dt)); }
+    if (f.t > f.max) G.fx.splice(i, 1);
+  }
+  for (let i = G.tracers.length - 1; i >= 0; i--) { G.tracers[i].t += dt; if (G.tracers[i].t > 0.14) G.tracers.splice(i, 1); }
+}
+
+// ---------- rendering ----------
+const clouds = Array.from({ length: 26 }, () => { const a = rand(0, Math.PI * 2), e = rand(0.08, 0.5); return { pos: mul([Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)], 1800), s: rand(90, 200) }; });
+function drawSky() {
+  const g = ctx.createLinearGradient(0, 0, 0, H);
+  g.addColorStop(0, '#2c6fbf'); g.addColorStop(1, '#a8d4f2');
+  ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  // ground made of world-anchored slices so it moves with your aim
+  const elevs = [0, -0.12, -0.3, -0.6, -1.0, -1.45];
+  for (let yi = 0; yi < 60; yi++) {
+    const a0 = yi / 60 * Math.PI * 2, a1 = (yi + 1) / 60 * Math.PI * 2;
+    for (let ei = 0; ei < elevs.length - 1; ei++) {
+      const pts = [[a0, elevs[ei]], [a1, elevs[ei]], [a1, elevs[ei + 1]], [a0, elevs[ei + 1]]].map(([a, e]) =>
+        proj(mul([Math.sin(a) * Math.cos(e), Math.cos(a) * Math.cos(e), Math.sin(e)], 1000)));
+      if (pts.some(p => !p)) continue;
+      ctx.beginPath(); pts.forEach((p, i) => i ? ctx.lineTo(p.x, p.y) : ctx.moveTo(p.x, p.y)); ctx.closePath();
+      const shade = (yi + ei) % 2 ? '#4f7a3a' : '#567f40';
+      ctx.fillStyle = ei === 0 ? '#7f9a6a' : shade; ctx.strokeStyle = ctx.fillStyle; ctx.lineWidth = 1;
+      ctx.fill(); ctx.stroke();
+    }
+  }
+  ctx.fillStyle = 'rgba(255,255,255,.85)';
+  for (const c of clouds) {
+    const p = proj(c.pos); if (!p) continue;
+    const s = c.s * FOC / p.z;
+    ctx.beginPath();
+    ctx.ellipse(p.x, p.y, s, s * 0.35, 0, 0, Math.PI * 2);
+    ctx.ellipse(p.x - s * 0.5, p.y + s * 0.05, s * 0.55, s * 0.28, 0, 0, Math.PI * 2);
+    ctx.ellipse(p.x + s * 0.55, p.y + s * 0.07, s * 0.5, s * 0.25, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+function drawJet(j, p) {
+  const p2 = proj(add(j.pos, mul(norm(j.vel), 10)));
+  const s = Math.max(9, j.T.span * 1.0 * FOC / p.z);
+  let a = 0, r = 1;
+  if (p2) {
+    a = Math.atan2(p2.y - p.y, p2.x - p.x);
+    r = clamp(Math.hypot(p2.x - p.x, p2.y - p.y) / (10 * FOC / p.z), 0.28, 1);
+  }
+  ctx.save(); ctx.translate(p.x, p.y); ctx.rotate(a); ctx.scale(s, s);
+  const col = j.hitFlash > 0 ? '#fff' : j.T.col;
+  ctx.fillStyle = col; ctx.strokeStyle = 'rgba(0,0,0,.55)'; ctx.lineWidth = 1.5 / s;
+  // wings
+  ctx.beginPath();
+  ctx.moveTo(0.12 * r, 0); ctx.lineTo(-0.16 * r, 0.5); ctx.lineTo(-0.27 * r, 0.5); ctx.lineTo(-0.12 * r, 0);
+  ctx.lineTo(-0.27 * r, -0.5); ctx.lineTo(-0.16 * r, -0.5); ctx.closePath(); ctx.fill(); ctx.stroke();
+  // tail
+  ctx.beginPath();
+  ctx.moveTo(-0.36 * r, 0); ctx.lineTo(-0.47 * r, 0.19); ctx.lineTo(-0.52 * r, 0.19); ctx.lineTo(-0.47 * r, 0);
+  ctx.lineTo(-0.52 * r, -0.19); ctx.lineTo(-0.47 * r, -0.19); ctx.closePath(); ctx.fill(); ctx.stroke();
+  // fuselage
+  ctx.beginPath(); ctx.ellipse(0, 0, 0.5 * r + 0.04, 0.065, 0, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+  ctx.fillStyle = '#2b3f55'; ctx.beginPath(); ctx.ellipse(0.22 * r, 0, 0.09 * r + 0.02, 0.035, 0, 0, Math.PI * 2); ctx.fill();
+  // engine glow
+  ctx.fillStyle = 'rgba(255,150,40,.9)'; ctx.beginPath(); ctx.arc(-0.5 * r - 0.03, 0, 0.04, 0, Math.PI * 2); ctx.fill();
+  ctx.restore();
+  if (j.type === 'boss' || j.hp < j.maxHp) {
+    const bw = Math.max(36, s * 0.8), frac = clamp(j.hp / j.maxHp, 0, 1);
+    ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(p.x - bw / 2, p.y - s * 0.45 - 10, bw, 5);
+    ctx.fillStyle = j.type === 'boss' ? '#ff5050' : '#ffd24a'; ctx.fillRect(p.x - bw / 2, p.y - s * 0.45 - 10, bw * frac, 5);
+  }
+}
+function drawFx(f, p) {
+  const k = f.t / f.max;
+  if (f.k === 'boom') {
+    const rad = f.size * (0.4 + k) * FOC / p.z;
+    const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
+    g.addColorStop(0, `rgba(255,250,200,${1 - k})`); g.addColorStop(0.4, `rgba(255,150,30,${0.9 * (1 - k)})`); g.addColorStop(1, 'rgba(80,60,50,0)');
+    ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
+  } else if (f.k === 'puff') {
+    const rad = Math.max(1.5, (2 + 6 * k) * FOC / p.z);
+    ctx.fillStyle = `rgba(220,220,220,${0.6 * (1 - k)})`; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
+  } else if (f.k === 'spark') {
+    ctx.fillStyle = `rgba(255,240,120,${1 - k})`; ctx.beginPath(); ctx.arc(p.x, p.y, 4 + 4 * (1 - k), 0, Math.PI * 2); ctx.fill();
+  } else if (f.k === 'debris') {
+    ctx.fillStyle = `rgba(60,50,45,${1 - k})`; const s = Math.max(2, 2.5 * FOC / p.z); ctx.fillRect(p.x - s / 2, p.y - s / 2, s, s);
+  } else if (f.k === 'txt') {
+    ctx.font = '800 20px system-ui,sans-serif'; ctx.textAlign = 'center';
+    ctx.lineWidth = 4; ctx.strokeStyle = `rgba(0,0,0,${1 - k})`; ctx.strokeText(f.text, p.x, p.y);
+    ctx.fillStyle = `rgba(255,215,64,${1 - k})`; ctx.fillText(f.text, p.x, p.y);
+  }
+}
+function drawBarrel(side) {
+  const tip = barrelTip(side), rec = G.recoil[side] * 8;
+  const base = side === 0 ? { x: -W * 0.04, y: H + 30 } : { x: W * 1.04, y: H + 30 };
+  const ax = tip.x - base.x, ay = tip.y - base.y, al = Math.hypot(ax, ay), ux = ax / al, uy = ay / al;
+  const tx = tip.x - ux * rec, ty = tip.y - uy * rec, nx = -uy, ny = ux;
+  const wb = Math.min(W, H) * 0.075, wt = wb * 0.45;
+  const g = ctx.createLinearGradient(tx + nx * wt, ty + ny * wt, tx - nx * wt, ty - ny * wt);
+  g.addColorStop(0, '#6b7380'); g.addColorStop(0.5, '#2a2f37'); g.addColorStop(1, '#14171c');
+  ctx.fillStyle = g;
+  ctx.beginPath();
+  ctx.moveTo(base.x + nx * wb, base.y + ny * wb); ctx.lineTo(tx + nx * wt, ty + ny * wt);
+  ctx.lineTo(tx - nx * wt, ty - ny * wt); ctx.lineTo(base.x - nx * wb, base.y - ny * wb); ctx.closePath(); ctx.fill();
+  ctx.fillStyle = '#0c0e11'; ctx.beginPath(); ctx.ellipse(tx, ty, wt * 1.05, wt * 0.55, Math.atan2(uy, ux) + Math.PI / 2, 0, Math.PI * 2); ctx.fill();
+  if (G.recoil[side] > 0.6) {
+    ctx.fillStyle = 'rgba(255,200,80,.95)';
+    ctx.beginPath(); ctx.arc(tx + ux * wt * 0.8, ty + uy * wt * 0.8, wt * 1.3, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = 'rgba(255,255,220,.95)';
+    ctx.beginPath(); ctx.arc(tx + ux * wt * 0.8, ty + uy * wt * 0.8, wt * 0.6, 0, Math.PI * 2); ctx.fill();
+  }
+}
+function drawArrows() {
+  for (const j of G.jets) {
+    const p = proj(j.pos);
+    if (p && p.x > 20 && p.x < W - 20 && p.y > 60 && p.y < H - 130) continue;
+    let sx = dot(j.pos, R), sy = -dot(j.pos, U);
+    if (Math.abs(sx) + Math.abs(sy) < 1e-3) sy = 1;
+    const a = Math.atan2(sy, sx), c = Math.cos(a), s = Math.sin(a);
+    const t = Math.min((W / 2 - 26) / Math.abs(c || 1e-6), (H / 2 - 72) / Math.abs(s || 1e-6));
+    const x = W / 2 + c * t, y = H / 2 + s * t;
+    const danger = j.st === 'attack' && len(j.pos) < 480;
+    ctx.save(); ctx.translate(x, y); ctx.rotate(a);
+    ctx.fillStyle = danger ? '#ff3b3b' : '#ffa31a'; ctx.strokeStyle = 'rgba(0,0,0,.6)'; ctx.lineWidth = 2;
+    const sz = j.type === 'boss' ? 20 : 14;
+    ctx.beginPath(); ctx.moveTo(sz, 0); ctx.lineTo(-sz * 0.7, sz * 0.75); ctx.lineTo(-sz * 0.35, 0); ctx.lineTo(-sz * 0.7, -sz * 0.75); ctx.closePath();
+    ctx.fill(); ctx.stroke(); ctx.restore();
+  }
+}
+function drawCrosshair() {
+  const cx = W / 2, cy = H / 2;
+  ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 2;
+  ctx.shadowColor = 'rgba(0,0,0,.7)'; ctx.shadowBlur = 3;
+  ctx.beginPath(); ctx.arc(cx, cy, 13, 0, Math.PI * 2); ctx.stroke();
+  [[0, -1], [0, 1], [-1, 0], [1, 0]].forEach(([dx, dy]) => { ctx.beginPath(); ctx.moveTo(cx + dx * 17, cy + dy * 17); ctx.lineTo(cx + dx * 27, cy + dy * 27); ctx.stroke(); });
+  ctx.fillStyle = '#fff'; ctx.beginPath(); ctx.arc(cx, cy, 2, 0, Math.PI * 2); ctx.fill();
+  if (G.lock) {
+    const k = clamp(G.lockT / 0.9, 0, 1), rr = 64 - 40 * k;
+    ctx.strokeStyle = G.locked ? '#4dff6a' : '#ffd23f'; ctx.lineWidth = 3;
+    ctx.setLineDash(G.locked ? [] : [10, 7]);
+    ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI * 2); ctx.stroke(); ctx.setLineDash([]);
+    if (G.locked) {
+      ctx.fillStyle = '#4dff6a'; ctx.font = '800 15px system-ui,sans-serif'; ctx.textAlign = 'center';
+      ctx.fillText('LOCKED', cx, cy - rr - 10);
+    }
+    const p = proj(G.lock.pos);
+    if (p) {
+      const b = Math.max(14, G.lock.T.span * 0.7 * FOC / p.z);
+      ctx.strokeStyle = G.locked ? '#4dff6a' : '#ffd23f'; ctx.lineWidth = 2;
+      [[-1, -1], [1, -1], [1, 1], [-1, 1]].forEach(([sx, sy]) => {
+        ctx.beginPath(); ctx.moveTo(p.x + sx * b, p.y + sy * b * 0.6); ctx.lineTo(p.x + sx * b, p.y + sy * (b * 0.6 - 7)); ctx.moveTo(p.x + sx * b, p.y + sy * b * 0.6); ctx.lineTo(p.x + sx * (b - 7), p.y + sy * b * 0.6); ctx.stroke();
+      });
+    }
+  }
+  ctx.shadowBlur = 0;
+}
+function render() {
+  ctx.clearRect(0, 0, W, H);
+  if (!camOn) drawSky();
+  if (!G) return;
+  const items = [];
+  for (const j of G.jets) { const p = proj(j.pos); if (p) items.push([p.z, () => drawJet(j, p)]); }
+  for (const f of G.fx) { const p = proj(f.pos); if (p) items.push([p.z, () => drawFx(f, p)]); }
+  items.sort((a, b) => b[0] - a[0]).forEach(i => i[1]());
+  // rockets
+  for (const r of G.rockets) {
+    const p = proj(r.pos); if (!p) continue;
+    ctx.fillStyle = '#fff4c0'; ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(2.5, 3 * FOC / p.z), 0, Math.PI * 2); ctx.fill();
+  }
+  // enemy fire
+  ctx.lineCap = 'round';
+  for (const b of G.ebul) {
+    const p1 = proj(b.pos), p2 = proj(sub(b.pos, mul(b.vel, 0.035)));
+    if (!p1 || !p2) continue;
+    ctx.strokeStyle = 'rgba(255,70,50,.95)'; ctx.lineWidth = clamp(1.5 * FOC / p1.z, 1.5, 6);
+    ctx.beginPath(); ctx.moveTo(p1.x, p1.y); ctx.lineTo(p2.x, p2.y); ctx.stroke();
+  }
+  // tracers converge on the crosshair
+  for (const t of G.tracers) {
+    const k = t.t / 0.14, k0 = Math.max(0, k - 0.3);
+    const x1 = t.x0 + (W / 2 - t.x0) * k, y1 = t.y0 + (H / 2 - t.y0) * k;
+    const x0 = t.x0 + (W / 2 - t.x0) * k0, y0 = t.y0 + (H / 2 - t.y0) * k0;
+    ctx.strokeStyle = 'rgba(255,190,60,.9)'; ctx.lineWidth = 5 * (1 - k) + 1.5;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+    ctx.strokeStyle = 'rgba(255,255,210,.95)'; ctx.lineWidth = 1.6;
+    ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+  }
+  drawBarrel(0); drawBarrel(1);
+  drawCrosshair();
+  drawArrows();
+  if (G.flash > 0) {
+    const g = ctx.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.75);
+    g.addColorStop(0, 'rgba(255,0,0,0)'); g.addColorStop(1, `rgba(255,0,0,${G.flash})`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+  }
+}
+function updateHud() {
+  $('hp').firstElementChild.style.width = (G.hp / G.maxHp * 100) + '%';
+  $('sh').firstElementChild.style.width = (G.shield / G.maxSh * 100) + '%';
+  $('ptsTxt').textContent = G.points + ' pts';
+  $('rktCount').textContent = G.rkts;
+  $('rktBtn').classList.toggle('ready', G.locked && G.rkts > 0);
+}
+
+// ---------- loop ----------
+let last = performance.now();
+function loop(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  updateBasis();
+  if (G && G.state === 'play') { update(dt); updateFx(dt); }
+  render();
+  if (G) updateHud();
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+
+// ---------- UI ----------
+let bannerT = null;
+function banner(html) {
+  const b = $('banner'); b.innerHTML = html; b.style.opacity = 1;
+  clearTimeout(bannerT); bannerT = setTimeout(() => b.style.opacity = 0, 1800);
+}
+function setPlayingUi(on) {
+  $('hud').style.display = on ? 'flex' : 'none';
+  $('gunBtn').style.display = on ? 'block' : 'none';
+  $('rktBtn').style.display = on ? 'block' : 'none';
+}
+const UPGRADES = [
+  { key: 'gunL', name: 'Gun strength', desc: l => `+30% bullet damage (now ${Math.round((1 + 0.3 * l) * 100)}%)`, cost: l => 40 + 30 * l },
+  { key: 'rktL', name: 'Rocket strength', desc: l => `+35% damage, bigger blast (now ${Math.round((1 + 0.35 * l) * 100)}%)`, cost: l => 40 + 30 * l },
+  { key: 'incL', name: 'Income per kill', desc: l => `+25% points per kill (now ${Math.round((1 + 0.25 * l) * 100)}%)`, cost: l => 50 + 40 * l },
+  { key: 'repair', name: 'Repair', desc: () => '+40 health', cost: () => 30 }
+];
+function openShop() {
+  G.state = 'shop'; firing = false; $('gunBtn').classList.remove('on');
+  $('shopTitle').textContent = 'Wave ' + G.wave + ' cleared!';
+  renderShop(); $('shopOv').classList.add('show');
+}
+function renderShop() {
+  $('shopPts').textContent = G.points + ' pts';
+  const list = $('shopList'); list.innerHTML = '';
+  for (const u of UPGRADES) {
+    const lvl = u.key === 'repair' ? 0 : G[u.key], cost = u.cost(lvl);
+    const full = u.key === 'repair' && G.hp >= G.maxHp;
+    const row = document.createElement('div'); row.className = 'up';
+    row.innerHTML = `<div><b>${u.name}${u.key === 'repair' ? '' : ' · Lv ' + lvl}</b><small>${u.key === 'repair' ? `Health ${Math.ceil(G.hp)}/${G.maxHp} · ` : ''}${u.desc(lvl)}</small></div>`;
+    const btn = document.createElement('button');
+    btn.textContent = full ? 'Full' : cost + ' pts';
+    btn.disabled = full || G.points < cost;
+    btn.onclick = () => {
+      if (G.points < cost) return;
+      G.points -= cost;
+      if (u.key === 'repair') G.hp = Math.min(G.maxHp, G.hp + 40); else G[u.key]++;
+      tone(880, 0.1, 0.12, 'triangle', 1320); renderShop();
+    };
+    row.appendChild(btn); list.appendChild(row);
+  }
+}
+$('nextWave').onclick = () => { $('shopOv').classList.remove('show'); startWave(); };
+
+function gameOver() {
+  G.state = 'over'; firing = false;
+  $('overTxt').innerHTML = `You reached wave <b>${G.wave}</b> and shot down <b>${G.kills}</b> jets.`;
+  setTimeout(() => $('overOv').classList.add('show'), 600);
+}
+function restart() {
+  ['overOv', 'pauseOv', 'shopOv'].forEach(id => $(id).classList.remove('show'));
+  newGame(); startWave();
+}
+$('againBtn').onclick = restart;
+$('restartBtn').onclick = restart;
+$('pauseBtn').onclick = () => {
+  if (!G || G.state !== 'play') return;
+  G.state = 'paused'; firing = false; $('gunBtn').classList.remove('on');
+  $('aimMode').textContent = usingGyro() ? 'Aiming with phone motion.' : 'Aiming by dragging the screen.';
+  $('pauseOv').classList.add('show');
+};
+$('resumeBtn').onclick = () => { $('pauseOv').classList.remove('show'); G.state = 'play'; };
+
+// ---------- camera: start, and recover if it cuts out ----------
+let wantCam = false, camStream = null, camStarting = false;
+function camAlive() {
+  return camStream && camStream.getVideoTracks().some(t => t.readyState === 'live') && !video.paused;
+}
+function startCamera(first) {
+  if (camStarting || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+    if (first) banner('Camera unavailable<br><span style="font-size:18px">playing in sky mode</span>');
+    return;
+  }
+  camStarting = true;
+  if (camStream) camStream.getTracks().forEach(t => t.stop());
+  navigator.mediaDevices.getUserMedia({ video: { facingMode: { ideal: 'environment' } }, audio: false })
+    .then(s => {
+      camStream = s; video.srcObject = s; video.style.display = 'block'; camOn = true;
+      s.getVideoTracks().forEach(t => t.addEventListener('ended', () => setTimeout(checkCamera, 300)));
+      return video.play();
+    })
+    .then(() => { $('camBtn').style.display = 'none'; })
+    .catch(() => {
+      if (first) { camOn = false; video.style.display = 'none'; banner('Camera unavailable<br><span style="font-size:18px">playing in sky mode</span>'); }
+      else $('camBtn').style.display = 'block';
+    })
+    .finally(() => { camStarting = false; });
+}
+function checkCamera() {
+  if (!wantCam || camStarting || document.hidden) return;
+  if (camAlive()) { $('camBtn').style.display = 'none'; return; }
+  const live = camStream && camStream.getVideoTracks().some(t => t.readyState === 'live');
+  if (live) video.play().catch(() => { $('camBtn').style.display = 'block'; });
+  else startCamera(false);
+}
+setInterval(checkCamera, 1000);
+video.addEventListener('pause', () => setTimeout(checkCamera, 100));
+$('camBtn').onclick = () => startCamera(false);
+// leaving the page (swipe home, notification, etc.) pauses the game; coming back restarts the camera
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    firing = false; gunBtn.classList.remove('on');
+    if (G && G.state === 'play') { G.state = 'paused'; $('aimMode').textContent = 'Paused because you left the game.'; $('pauseOv').classList.add('show'); }
+  } else {
+    if (AC && AC.resume) AC.resume();
+    setTimeout(checkCamera, 300);
+  }
+});
+
+// ---------- full screen + orientation lock (Android Chrome; iPhone ignores the lock) ----------
+let wantOrient = 'landscape';
+function lockOrientation(kind) {
+  wantOrient = kind;
+  const el = document.documentElement;
+  const fs = document.fullscreenElement ? Promise.resolve()
+    : (el.requestFullscreen ? el.requestFullscreen({ navigationUI: 'hide' }) : Promise.reject());
+  fs.catch(() => {}).then(() => {
+    if (screen.orientation && screen.orientation.lock) return screen.orientation.lock(kind);
+  }).catch(() => {}).then(updateOrientBtn);
+}
+function updateOrientBtn() {
+  $('orientBtn').textContent = wantOrient === 'landscape' ? 'Switch to portrait' : 'Switch to landscape';
+}
+$('orientBtn').onclick = () => lockOrientation(wantOrient === 'landscape' ? 'portrait' : 'landscape');
+document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) lockOrientation(wantOrient); });
+
+function begin(withCam) {
+  lockOrientation('landscape');
+  // iPhone: the motion permission must be asked first, straight from the tap
+  if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
+    DeviceOrientationEvent.requestPermission().catch(() => {});
+  }
+  initAudio();
+  wantCam = withCam;
+  if (withCam) startCamera(true);
+  $('startOv').classList.remove('show');
+  setPlayingUi(true);
+  newGame(); startWave();
+}
+$('startCam').onclick = () => begin(true);
+$('startSky').onclick = () => begin(false);
+
+// fire buttons (multi-touch friendly)
+const gunBtn = $('gunBtn'), rktBtn = $('rktBtn');
+gunBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); try { gunBtn.setPointerCapture(e.pointerId); } catch (_) {} firing = true; gunBtn.classList.add('on'); });
+['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => gunBtn.addEventListener(ev, () => { firing = false; gunBtn.classList.remove('on'); }));
+rktBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); fireRocket(); });
+// stop the browser treating held/swiped thumbs on the fire buttons as page gestures
+[gunBtn, rktBtn].forEach(b => ['touchstart', 'touchmove', 'touchend'].forEach(ev => b.addEventListener(ev, e => e.preventDefault(), { passive: false })));
+document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
+addEventListener('keydown', e => {
+  if (e.code === 'Space') { firing = true; gunBtn.classList.add('on'); e.preventDefault(); }
+  if (e.code === 'KeyR' || e.code === 'KeyF') fireRocket();
+});
+addEventListener('keyup', e => { if (e.code === 'Space') { firing = false; gunBtn.classList.remove('on'); } });
+document.addEventListener('contextmenu', e => e.preventDefault());
+document.addEventListener('gesturestart', e => e.preventDefault());
+})();
+</script>
+</body>
+</html>
