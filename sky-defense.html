@@ -37,6 +37,21 @@ p{color:#cfd8e3;line-height:1.45;font-size:15px}
 .up button{padding:11px 12px;border-radius:10px;border:0;background:#ffb020;font-weight:800;min-width:88px;font-size:15px}
 .up button:disabled{background:#4a4f58;color:#999}
 .pts{font-size:20px;font-weight:800;color:#ffcf40;margin:6px 0 4px}
+/* short landscape screens: everything fits without scrolling */
+@media (orientation: landscape) and (max-height: 560px) {
+  .ov{padding:8px 12px}
+  .panel{max-width:760px}
+  h2{font-size:20px;margin:0 0 2px}
+  .pts{font-size:16px;margin:0 0 4px}
+  #shopList{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+  .up{margin:0;padding:6px 10px}
+  .up b{font-size:14px}.up small{font-size:11px}
+  .up button{padding:8px 10px;min-width:74px;font-size:14px}
+  .btn{padding:10px;margin:6px 0;font-size:15px}
+  #pauseOv .panel{display:grid;grid-template-columns:1fr 1fr;column-gap:10px;align-items:center}
+  #pauseOv h2,#pauseOv p{grid-column:1/-1;margin:0 0 4px}
+  #pauseOv .btn{margin:4px 0}
+}
 #banner{position:fixed;left:0;right:0;top:28%;text-align:center;font-size:34px;font-weight:900;color:#ffcf40;text-shadow:0 2px 8px #000;pointer-events:none;opacity:0;transition:opacity .4s;z-index:6;padding:0 16px}
 </style>
 </head>
@@ -78,6 +93,7 @@ p{color:#cfd8e3;line-height:1.45;font-size:15px}
   <h2>Paused</h2>
   <p id="aimMode"></p>
   <button class="btn" id="resumeBtn">Resume</button>
+  <button class="btn alt" id="fsBtn">Full screen</button>
   <button class="btn alt" id="camToggle">Turn camera on</button>
   <button class="btn alt" id="orientBtn">Switch to portrait</button>
   <button class="btn alt" id="restartBtn">Restart</button>
@@ -795,8 +811,15 @@ $('camToggle').onclick = () => {
 };
 $('orientBtn').onclick = () => lockOrientation(wantOrient === 'landscape' ? 'portrait' : 'landscape');
 document.addEventListener('fullscreenchange', () => { if (document.fullscreenElement) lockOrientation(wantOrient); });
+$('fsBtn').onclick = () => lockOrientation(wantOrient);
+// if something (like the camera permission popup) knocks us out of full screen, the next touch puts it back
+let gameStarted = false;
+document.addEventListener('pointerdown', () => {
+  if (gameStarted && !document.fullscreenElement && document.documentElement.requestFullscreen) lockOrientation(wantOrient);
+}, true);
 
 function begin(withCam) {
+  gameStarted = true;
   lockOrientation('landscape');
   // iPhone: the motion permission must be asked first, straight from the tap
   if (typeof DeviceOrientationEvent !== 'undefined' && typeof DeviceOrientationEvent.requestPermission === 'function') {
