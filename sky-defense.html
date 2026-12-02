@@ -21,6 +21,16 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;touch-action:none
 .fire{position:fixed;bottom:calc(env(safe-area-inset-bottom) + max(56px, 14vh));width:100px;height:100px;-webkit-tap-highlight-color:transparent;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none;border-radius:50%;border:3px solid rgba(255,255,255,.75);background:rgba(0,0,0,.35);color:#fff;font-weight:800;font-size:15px;display:none;touch-action:none;z-index:5;line-height:1.2}
 #gunBtn{left:calc(env(safe-area-inset-left) + 34px)}#rktBtn{right:calc(env(safe-area-inset-right) + 34px)}
 #radar{position:fixed;top:calc(env(safe-area-inset-top) + 58px);right:calc(env(safe-area-inset-right) + 8px);width:100px;height:100px;display:none;pointer-events:none;z-index:5}
+#mapBtn{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(env(safe-area-inset-bottom) + 14px);display:none;z-index:6;padding:12px 20px;border-radius:12px;border:2px solid #ffcf40;background:rgba(0,0,0,.55);color:#ffcf40;font-weight:900;font-size:16px;white-space:nowrap}
+#mapBtn.urgent{background:#d32f2f;color:#fff;border-color:#fff;animation:pulse .5s infinite alternate}
+@keyframes pulse{to{transform:translateX(-50%) scale(1.1)}}
+#mapOv{position:fixed;inset:0;display:none;z-index:4;background:#56733a}
+#mapOv.show{display:block}
+#mapC{position:absolute;inset:0;width:100%;height:100%}
+#releaseBtn{position:absolute;right:calc(env(safe-area-inset-right) + 28px);bottom:calc(env(safe-area-inset-bottom) + 24px);width:120px;height:120px;border-radius:50%;border:4px solid #fff;background:#c62828;color:#fff;font-weight:900;font-size:17px;line-height:1.2;touch-action:none}
+#releaseBtn:disabled{background:#555;border-color:#888;color:#bbb}
+#gunsBack{position:absolute;left:calc(env(safe-area-inset-left) + 28px);bottom:calc(env(safe-area-inset-bottom) + 24px);padding:16px 18px;border-radius:12px;border:0;background:#ffb020;color:#111;font-weight:900;font-size:16px}
+#missionTxt{display:none}
 #camBtn{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 60px);display:none;z-index:7;padding:12px 18px;border-radius:12px;border:0;background:#ffb020;color:#111;font-weight:800;font-size:16px}
 .fire.on{background:rgba(255,170,40,.6)}
 #rktBtn.ready{border-color:#5f5;box-shadow:0 0 20px #5f5}
@@ -60,6 +70,8 @@ p{color:#cfd8e3;line-height:1.45;font-size:15px}
 <video id="cam" playsinline muted autoplay></video>
 <canvas id="c"></canvas>
 <canvas id="radar"></canvas>
+<button id="mapBtn">🗺 MAP · BOMBS</button>
+<div id="mapOv"><canvas id="mapC"></canvas><button id="gunsBack">◀ BACK TO GUNS</button><button id="releaseBtn">RELEASE<br>BOMBS</button></div>
 
 <div class="hud" id="hud">
   <div class="bars">
@@ -68,6 +80,7 @@ p{color:#cfd8e3;line-height:1.45;font-size:15px}
   </div>
   <div class="stat" id="waveTxt">Wave 1</div>
   <div class="stat" id="ptsTxt">0 pts</div>
+  <div class="stat" id="missionTxt"></div>
   <button id="pauseBtn">II</button>
 </div>
 <button class="fire" id="gunBtn">GUNS</button>
@@ -101,6 +114,12 @@ p{color:#cfd8e3;line-height:1.45;font-size:15px}
   <button class="btn alt" id="restartBtn">Restart</button>
 </div></div>
 
+<div class="ov" id="failOv"><div class="panel">
+  <h1 style="font-size:32px">MISSION FAILED</h1>
+  <p id="failTxt"></p>
+  <button class="btn" id="retryBtn">Retry the run</button>
+</div></div>
+
 <div class="ov" id="overOv"><div class="panel">
   <h1 style="font-size:34px">SHOT DOWN</h1>
   <p id="overTxt"></p>
@@ -113,6 +132,7 @@ p{color:#cfd8e3;line-height:1.45;font-size:15px}
 const $ = id => document.getElementById(id);
 const cv = $('c'), ctx = cv.getContext('2d'), video = $('cam');
 const rc = $('radar'), rctx = rc.getContext('2d');
+const mc = $('mapC'), mctx = mc.getContext('2d');
 let W, H, DPR, FOC;
 function resize() {
   DPR = Math.min(2, window.devicePixelRatio || 1);
@@ -120,6 +140,7 @@ function resize() {
   cv.width = W * DPR; cv.height = H * DPR;
   ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   rc.width = 100 * DPR; rc.height = 100 * DPR; rctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  mc.width = W * DPR; mc.height = H * DPR; mctx.setTransform(DPR, 0, 0, DPR, 0, 0);
   FOC = Math.max(W, H) / 1.45;
 }
 addEventListener('resize', resize); resize();
@@ -243,10 +264,13 @@ function newGame() {
   G = { wave: 0, hp: 100, maxHp: 100, shield: 50, maxSh: 50, lastHit: -9, points: 0, gunL: 0, rktL: 0, incL: 0,
         jets: [], ebul: [], rockets: [], fx: [], tracers: [], toSpawn: [], spawnT: 0,
         rkts: ROCKETS_PER_WAVE, rktCD: 0, gunCD: 0, barrel: 0, recoil: [0, 0],
-        lock: null, lockT: 0, locked: false, t: 0, state: 'play', flash: 0, kills: 0, clearT: 0 };
+        lock: null, lockT: 0, locked: false, t: 0, state: 'play', flash: 0, kills: 0, clearT: 0,
+        mission: null, mapOpen: false, waveStartPts: 0, waveStartKills: 0 };
 }
 function startWave() {
   G.wave++; G.rkts = ROCKETS_PER_WAVE; G.toSpawn = []; G.spawnT = 1.2; G.clearT = 0;
+  G.mission = null; G.waveStartPts = G.points; G.waveStartKills = G.kills;
+  if (G.mapOpen) closeMap();
   const w = G.wave;
   G.bossPending = false;
   if (w % 5 === 0) {
@@ -258,10 +282,180 @@ function startWave() {
   } else {
     const n = Math.min(26, 3 + w * 2);
     for (let i = 0; i < n; i++) G.toSpawn.push(w >= 3 && Math.random() < 0.3 ? 'interceptor' : 'fighter');
-    banner('WAVE ' + w);
+    // every third wave (that isn't a boss wave) is a bombing run
+    if (w % 3 === 0) { G.mission = makeMission(w); banner('WAVE ' + w + '<br><span style="font-size:22px;color:#ffcf40">Bombing run</span>'); }
+    else banner('WAVE ' + w);
   }
   G.state = 'play';
   $('waveTxt').textContent = 'Wave ' + w;
+}
+
+// ---------- bombing runs ----------
+// The bomber flies toward a target. A countdown shows how long until the release zone. You can keep fighting
+// as long as you like, but you have to switch to the map and release the bombs inside a two-second window,
+// while any jets you haven't shot down keep firing at you. Miss the window and the run fails.
+const STICK = 12, STICK_GAP = 0.22, FALL = 1.9; // a stick of 12 bombs, one every 0.22s, each falling ~2s
+function makeMission(w) {
+  const fields = [], cols = ['#5c7a3e', '#6b8746', '#7d8f4a', '#4f6e36', '#8a8a4c', '#68804a'];
+  for (let i = 0; i < 70; i++) fields.push({ x: Math.random(), y: Math.random(), w: rand(0.04, 0.12), h: rand(0.05, 0.14), c: cols[i % cols.length] });
+  const blocks = [];
+  for (let i = 0; i < 10; i++) blocks.push({ dx: rand(-14, 14), dy: rand(-12, 12), s: rand(4, 8) });
+  return { t: 0, zStart: 42 + w, zLen: 2, done: false, hit: false, dropT: -1, stick: [], failMsg: null, bannerDone: false,
+           fields, phase: rand(0, Math.PI * 2), riverPh: rand(0, Math.PI * 2), blocks, zoom: 1 };
+}
+const missionTotal = m => m.zStart + m.zLen + 16;
+const pathF = (m, t) => 0.06 + 0.88 * clamp(t / missionTotal(m), 0, 1);           // 0..1 across the map
+const pathY = (m, f) => 0.5 + 0.16 * Math.sin(f * Math.PI * 1.4 + m.phase);       // gentle curve
+// bombs keep travelling forward a little as they fall, so the target sits just past the release zone
+const STICK_SPAN = 0.1; // how far along the map the line of explosions stretches
+const bombDrift = m => pathF(m, FALL * 0.5) - pathF(m, 0);
+const targetF = m => pathF(m, m.zStart + m.zLen / 2) + bombDrift(m) + STICK_SPAN / 2;
+function updateMission(dt) {
+  const m = G.mission;
+  m.t += dt;
+  if (m.dropT >= 0) {
+    m.dropT += dt;
+    for (const b of m.stick) {
+      if (!b.out && m.dropT >= b.rel) {
+        b.out = true; b.f = pathF(m, m.t); b.land = m.stickF + bombDrift(m) + STICK_SPAN * b.i / (STICK - 1);
+        // in the gun view: the bomb drops away below you
+        const fh = viewHeading(), sd = [fh[1], -fh[0], 0];
+        G.fx.push({ k: 'bomb', pos: add(mul(sd, b.side * 4), [0, 0, -10]), vel: add(mul(fh, -35), add(mul(sd, b.side * 3), [0, 0, -60])), t: 0, max: FALL });
+        tone(260, 0.06, 0.05, 'square', 180);
+      }
+      if (b.out && !b.boom && m.dropT >= b.rel + FALL) {
+        b.boom = true;
+        // explosions on the ground far below, sliding away behind you as the bomber flies on
+        const gh = viewHeading(), gs = [gh[1], -gh[0], 0];
+        G.fx.push({ k: 'boom', pos: add(add(mul(gh, 380 - 20 * b.i), mul(gs, b.side * 40 + rand(-15, 15))), [0, 0, -560]), vel: mul(gh, -90), t: 0, max: 1.8, size: rand(90, 130) });
+        noise(0.9, 160, 0.6, 0.45, 'lowpass', b.side * 0.4); tone(70, 0.5, 0.15, 'sawtooth', 40);
+        if (navigator.vibrate) navigator.vibrate(30);
+      }
+    }
+    const allDown = m.dropT > (STICK - 1) * STICK_GAP + FALL + 0.4;
+    if (allDown && m.hit && !m.bannerDone) {
+      m.bannerDone = true;
+      banner('TARGET DESTROYED<br><span style="font-size:22px">+' + m.bonus + ' pts · back to the guns!</span>');
+    }
+    if (m.failMsg && m.dropT > (STICK - 1) * STICK_GAP + FALL + 1.2) { const msg = m.failMsg; m.failMsg = null; missionFail(msg); }
+  }
+  if (!m.done && m.t > m.zStart + m.zLen) { m.done = true; missionFail('You flew past the target without releasing the bombs.'); }
+}
+function releaseBombs() {
+  const m = G.mission;
+  if (!m || m.done || G.state !== 'play') return;
+  m.done = true; m.dropT = 0;
+  m.stickF = pathF(m, m.t);
+  for (let i = 0; i < STICK; i++) m.stick.push({ i, rel: i * STICK_GAP, side: (i % 2 ? 1 : -1) * rand(0.4, 1), out: false, boom: false });
+  const inZone = m.t >= m.zStart && m.t <= m.zStart + m.zLen;
+  if (inZone) {
+    m.hit = true;
+    m.bonus = Math.round((150 + 25 * G.wave) * incMult());
+    G.points += m.bonus;
+  } else {
+    m.failMsg = m.t < m.zStart ? 'You released too early. The bombs missed the target.' : 'Too late. The bombs missed the target.';
+  }
+}
+function missionFail(msg) {
+  G.state = 'failed'; firing = false; gunBtn.classList.remove('on');
+  $('failTxt').innerHTML = msg + '<br>Points earned this wave are lost. Try the run again.';
+  setTimeout(() => { closeMap(); $('failOv').classList.add('show'); }, 900);
+}
+function retryWave() {
+  $('failOv').classList.remove('show');
+  G.points = G.waveStartPts; G.kills = G.waveStartKills; G.wave--;
+  G.jets = []; G.ebul = []; G.rockets = []; G.fx = []; G.lock = null; G.lockT = 0; G.locked = false;
+  startWave();
+}
+function openMap() {
+  if (!G || !G.mission || G.state !== 'play' || (G.mission.done && G.mission.dropT < 0)) return;
+  G.mapOpen = true; firing = false; gunBtn.classList.remove('on');
+  $('mapOv').classList.add('show'); setPlayingUi(true);
+}
+function closeMap() {
+  if (!G) return;
+  G.mapOpen = false; $('mapOv').classList.remove('show');
+  setPlayingUi(G.state === 'play' || G.state === 'paused');
+}
+function drawMap() {
+  const m = G.mission; if (!m) return;
+  const c = mctx, mx = f => W * f, my = y => H * (0.14 + 0.72 * y);
+  const tNow = m.t, fNow = pathF(m, tNow), tl = m.zStart - tNow;
+  const px = mx(fNow), py = my(pathY(m, fNow));
+  // zoom in on the bomber as the target gets close, so you can see the stick of bombs go down
+  const wantZoom = (tl < 12 && (m.dropT < 0 || m.dropT < 7)) ? 2.6 : 1;
+  m.zoom += (wantZoom - m.zoom) * 0.05;
+  c.fillStyle = '#56733a'; c.fillRect(0, 0, W, H);
+  c.save();
+  const z = m.zoom, cx = clamp(px, W / 2 / z, W - W / 2 / z), cy = clamp(py, H / 2 / z, H - H / 2 / z);
+  c.translate(W / 2, H / 2); c.scale(z, z); c.translate(-cx, -cy);
+  for (const f of m.fields) { c.fillStyle = f.c; c.fillRect(mx(f.x), H * f.y, W * f.w, H * f.h); }
+  c.strokeStyle = '#3d7fb8'; c.lineWidth = 9; c.lineCap = 'round'; c.beginPath();
+  for (let i = 0; i <= 40; i++) { const y = i / 40, x = 0.35 + 0.1 * Math.sin(y * 5 + m.riverPh); i ? c.lineTo(mx(x), H * y) : c.moveTo(mx(x), H * y); }
+  c.stroke();
+  c.strokeStyle = 'rgba(210,200,170,.8)'; c.lineWidth = 3; c.beginPath();
+  c.moveTo(0, H * 0.3); c.lineTo(W, H * 0.85); c.moveTo(mx(0.7), 0); c.lineTo(mx(0.62), H); c.stroke();
+  // target
+  const fT = targetF(m), tx = mx(fT), ty = my(pathY(m, fT));
+  const wrecked = m.hit && m.dropT > STICK * STICK_GAP + FALL * 0.6;
+  m.blocks.forEach(b => { c.fillStyle = wrecked ? '#2e2a26' : '#77736d'; c.fillRect(tx + b.dx - b.s / 2, ty + b.dy - b.s / 2, b.s, b.s); });
+  // path and release zone
+  const f0 = pathF(m, m.zStart), f1 = pathF(m, m.zStart + m.zLen);
+  const inZone = tNow >= m.zStart && tNow <= m.zStart + m.zLen && !m.done;
+  c.lineWidth = 2; c.setLineDash([7, 6]); c.strokeStyle = 'rgba(255,255,255,.85)'; c.beginPath();
+  for (let i = 0; i <= 100; i++) { const f = 0.06 + 0.88 * i / 100, x = mx(f), y = my(pathY(m, f)); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+  c.stroke(); c.setLineDash([]);
+  c.lineWidth = 12; c.strokeStyle = m.hit ? 'rgba(77,255,106,.5)' : inZone ? 'rgba(77,255,106,.9)' : 'rgba(255,207,64,.85)'; c.beginPath();
+  for (let i = 0; i <= 10; i++) { const f = f0 + (f1 - f0) * i / 10, x = mx(f), y = my(pathY(m, f)); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+  c.stroke();
+  if (!wrecked) {
+    c.strokeStyle = '#ff3b3b'; c.lineWidth = 2.5;
+    c.beginPath(); c.arc(tx, ty, 20, 0, Math.PI * 2); c.moveTo(tx - 28, ty); c.lineTo(tx + 28, ty); c.moveTo(tx, ty - 28); c.lineTo(tx, ty + 28); c.stroke();
+  }
+  // the stick of bombs: each one falls (shrinking as it drops away), then a chain of explosions marches along the ground
+  for (const b of m.stick) {
+    if (!b.out) continue;
+    const ft = m.dropT - b.rel, k = clamp(ft / FALL, 0, 1);
+    const f = b.f + (b.land - b.f) * k, perp = b.side * 7 * k;
+    const bx = mx(f), by = my(pathY(m, f)) + perp;
+    if (k < 1) {
+      c.fillStyle = '#1b1b1b'; c.beginPath(); c.ellipse(bx, by, 3.2 - 1.8 * k, 1.8 - 0.9 * k, 0, 0, Math.PI * 2); c.fill();
+    } else {
+      const e = ft - FALL;
+      c.fillStyle = 'rgba(30,25,20,.6)'; c.beginPath(); c.arc(bx, by, 3.5, 0, Math.PI * 2); c.fill(); // crater
+      if (e < 1.4) {
+        const a = 1 - e / 1.4, r = 2 + 7 * Math.min(1, e * 3);
+        c.fillStyle = `rgba(70,65,60,${0.45 * a})`; c.beginPath(); c.arc(bx - 3 * e, by - 5 * e, r * 1.2, 0, Math.PI * 2); c.fill();
+        c.fillStyle = `rgba(255,120,30,${a})`; c.beginPath(); c.arc(bx, by, r, 0, Math.PI * 2); c.fill();
+        c.fillStyle = `rgba(255,240,170,${a})`; c.beginPath(); c.arc(bx, by, r * 0.45, 0, Math.PI * 2); c.fill();
+      }
+    }
+  }
+  // the bomber
+  const p2x = mx(fNow + 0.01), p2y = my(pathY(m, fNow + 0.01));
+  c.save(); c.translate(px, py); c.rotate(Math.atan2(p2y - py, p2x - px)); c.scale(0.7, 0.7);
+  c.fillStyle = 'rgba(0,0,0,.25)'; c.beginPath(); c.ellipse(-4, 8, 20, 5, 0, 0, Math.PI * 2); c.fill(); // shadow
+  c.fillStyle = '#e8e2cf'; c.strokeStyle = '#222'; c.lineWidth = 1.5;
+  c.beginPath(); c.ellipse(0, 0, 20, 4, 0, 0, Math.PI * 2); c.fill(); c.stroke();
+  c.beginPath(); c.moveTo(4, 0); c.lineTo(-4, 24); c.lineTo(-9, 24); c.lineTo(-6, 0); c.lineTo(-9, -24); c.lineTo(-4, -24); c.closePath(); c.fill(); c.stroke();
+  c.beginPath(); c.moveTo(-15, 0); c.lineTo(-19, 9); c.lineTo(-21, 9); c.lineTo(-20, 0); c.lineTo(-21, -9); c.lineTo(-19, -9); c.closePath(); c.fill(); c.stroke();
+  c.restore();
+  c.restore();
+  // instructions
+  let msg, col = '#fff';
+  if (m.hit) { msg = m.bannerDone ? 'Target destroyed! Back to the guns' : 'Bombs away!'; col = '#4dff6a'; }
+  else if (m.done) { msg = 'Missed!'; col = '#ff6b6b'; }
+  else if (inZone) { msg = 'IN THE ZONE: RELEASE!'; col = '#4dff6a'; }
+  else if (tl > 0) { msg = 'Release inside the yellow zone · ' + Math.ceil(tl) + 's'; col = tl < 6 ? '#ffcf40' : '#fff'; }
+  else msg = '';
+  c.font = '900 18px system-ui,sans-serif'; c.textAlign = 'center'; c.lineWidth = 5; c.strokeStyle = 'rgba(0,0,0,.75)';
+  c.strokeText(msg, W / 2, H * 0.14 + 30); c.fillStyle = col; c.fillText(msg, W / 2, H * 0.14 + 30);
+  $('releaseBtn').disabled = m.done;
+  if (G.flash > 0) {
+    const g = c.createRadialGradient(W / 2, H / 2, Math.min(W, H) * 0.3, W / 2, H / 2, Math.max(W, H) * 0.75);
+    g.addColorStop(0, 'rgba(255,0,0,0)'); g.addColorStop(1, `rgba(255,0,0,${G.flash})`);
+    c.fillStyle = g; c.fillRect(0, 0, W, H);
+  }
 }
 function makeJet(type) {
   const T = TYPES[type], a = rand(0, Math.PI * 2), w = G.wave;
@@ -446,7 +640,7 @@ function killJet(j) {
   if (G.lock === j) { G.lock = null; G.lockT = 0; G.locked = false; }
 }
 function fireRocket() {
-  if (!G || G.state !== 'play' || G.rktCD > 0 || G.rkts <= 0) return;
+  if (!G || G.state !== 'play' || G.mapOpen || G.rktCD > 0 || G.rkts <= 0) return;
   G.rkts--; G.rktCD = 0.7;
   G.rockets.push({ pos: add(mul(F, 3), mul(U, -1)), vel: mul(F, 80), target: G.lock || null, strong: G.locked, life: 5 });
   noise(0.6, 700, 0.7, 0.35, 'lowpass'); tone(300, 0.5, 0.12, 'sawtooth', 900);
@@ -516,10 +710,13 @@ function update(dt) {
     tone(160, 0.9, 0.2, 'sawtooth', 90);
   }
   for (const j of G.jets) updateJet(j, dt);
+  if (G.mission) updateMission(dt);
+  if (G.state !== 'play') return;
 
-  if (firing && G.gunCD <= 0) { G.gunCD = 1 / 12; shoot(); }
+  // on the map you've left the guns: no shooting, no rocket lock
+  if (firing && !G.mapOpen && G.gunCD <= 0) { G.gunCD = 1 / 12; shoot(); }
   updateRockets(dt);
-  updateLock(dt);
+  if (G.mapOpen) { G.lock = null; G.lockT = 0; G.locked = false; } else updateLock(dt);
 
   for (let i = G.ebul.length - 1; i >= 0; i--) {
     const b = G.ebul[i]; b.life -= dt; b.pos = add(b.pos, mul(b.vel, dt));
@@ -528,7 +725,7 @@ function update(dt) {
   if (G.state !== 'play') return;
 
   // wave clear
-  if (!G.toSpawn.length && !G.jets.length && !G.bossPending) {
+  if (!G.toSpawn.length && !G.jets.length && !G.bossPending && (!G.mission || (G.mission.hit && G.mission.bannerDone))) {
     G.clearT += dt;
     if (G.clearT > 1.3) openShop();
   }
@@ -537,7 +734,8 @@ function updateFx(dt) {
   for (let i = G.fx.length - 1; i >= 0; i--) {
     const f = G.fx[i]; f.t += dt;
     if (f.k === 'txt') f.pos[2] += 25 * dt;
-    if (f.k === 'flare') f.pos = add(f.pos, mul(f.vel, dt));
+    if (f.k === 'flare' || (f.k === 'boom' && f.vel)) f.pos = add(f.pos, mul(f.vel, dt));
+    if (f.k === 'bomb') { f.vel[2] -= 330 * dt; f.pos = add(f.pos, mul(f.vel, dt)); }
     if (f.k === 'debris') { f.vel[2] -= 30 * dt; f.pos = add(f.pos, mul(f.vel, dt)); }
     if (f.t > f.max) G.fx.splice(i, 1);
   }
@@ -551,7 +749,7 @@ function drawSky() {
   g.addColorStop(0, '#2c6fbf'); g.addColorStop(1, '#a8d4f2');
   ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
   // ground made of world-anchored slices so it moves with your aim
-  const elevs = [0, -0.12, -0.3, -0.6, -1.0, -1.45];
+  const elevs = [0, -0.12, -0.3, -0.6, -1.0, -1.35, -1.5707];
   for (let yi = 0; yi < 60; yi++) {
     const a0 = yi / 60 * Math.PI * 2, a1 = (yi + 1) / 60 * Math.PI * 2;
     for (let ei = 0; ei < elevs.length - 1; ei++) {
@@ -613,6 +811,9 @@ function drawFx(f, p) {
     const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, rad);
     g.addColorStop(0, `rgba(255,250,200,${1 - k})`); g.addColorStop(0.4, `rgba(255,150,30,${0.9 * (1 - k)})`); g.addColorStop(1, 'rgba(80,60,50,0)');
     ctx.fillStyle = g; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
+  } else if (f.k === 'bomb') {
+    const s = Math.max(2, 1.6 * FOC / p.z);
+    ctx.fillStyle = '#1b1b1b'; ctx.beginPath(); ctx.ellipse(p.x, p.y, s * 0.6, s, 0, 0, Math.PI * 2); ctx.fill();
   } else if (f.k === 'puff') {
     const rad = Math.max(1.5, (2 + 6 * k) * FOC / p.z);
     ctx.fillStyle = `rgba(220,220,220,${0.6 * (1 - k)})`; ctx.beginPath(); ctx.arc(p.x, p.y, rad, 0, Math.PI * 2); ctx.fill();
@@ -768,6 +969,15 @@ function updateHud() {
   $('ptsTxt').textContent = G.points + ' pts';
   $('rktCount').textContent = G.rkts;
   $('rktBtn').classList.toggle('ready', G.locked && G.rkts > 0);
+  const m = G.mission, mt = $('missionTxt'), mb = $('mapBtn');
+  if (m && (G.state === 'play' || G.state === 'paused')) {
+    const tl = m.zStart - m.t;
+    mt.style.display = 'block';
+    mt.textContent = m.hit ? 'Target destroyed ✓' : m.done ? 'Missed' : tl > 0 ? '💣 Target in ' + Math.ceil(tl) + 's' : '💣 BOMB ZONE!';
+    mt.style.color = m.hit ? '#4dff6a' : !m.done && tl < 8 ? '#ff6b6b' : '#fff';
+    mb.style.display = !m.done && !G.mapOpen ? 'block' : 'none';
+    mb.classList.toggle('urgent', !m.done && tl < 8);
+  } else { mt.style.display = 'none'; mb.style.display = 'none'; }
 }
 
 // ---------- loop ----------
@@ -777,6 +987,7 @@ function loop(now) {
   updateBasis();
   if (G && G.state === 'play') { update(dt); updateFx(dt); }
   render();
+  if (G && G.mapOpen) drawMap();
   if (G) updateHud();
   requestAnimationFrame(loop);
 }
@@ -790,8 +1001,9 @@ function banner(html) {
 }
 function setPlayingUi(on) {
   $('hud').style.display = on ? 'flex' : 'none';
-  $('gunBtn').style.display = on ? 'block' : 'none';
-  $('rktBtn').style.display = on ? 'block' : 'none';
+  const guns = on && !(G && G.mapOpen);
+  $('gunBtn').style.display = guns ? 'block' : 'none';
+  $('rktBtn').style.display = guns ? 'block' : 'none';
   $('radar').style.display = on ? 'block' : 'none';
 }
 // each upgrade takes about 6-8 waves of saving (room to add "watch an ad to double your reward" later).
@@ -841,10 +1053,14 @@ function gameOver() {
   setTimeout(() => $('overOv').classList.add('show'), 600);
 }
 function restart() {
-  ['overOv', 'pauseOv', 'shopOv'].forEach(id => $(id).classList.remove('show'));
+  ['overOv', 'pauseOv', 'shopOv', 'failOv', 'mapOv'].forEach(id => $(id).classList.remove('show'));
   newGame(); startWave();
 }
 $('againBtn').onclick = restart;
+$('retryBtn').onclick = retryWave;
+$('mapBtn').onclick = openMap;
+$('gunsBack').onclick = closeMap;
+$('releaseBtn').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); releaseBombs(); });
 $('restartBtn').onclick = restart;
 $('pauseBtn').onclick = () => {
   if (!G || G.state !== 'play') return;
@@ -962,6 +1178,8 @@ document.addEventListener('touchmove', e => e.preventDefault(), { passive: false
 addEventListener('keydown', e => {
   if (e.code === 'Space') { firing = true; gunBtn.classList.add('on'); e.preventDefault(); }
   if (e.code === 'KeyR' || e.code === 'KeyF') fireRocket();
+  if (e.code === 'KeyM') { if (G && G.mapOpen) closeMap(); else openMap(); }
+  if (e.code === 'KeyB' && G && G.mapOpen) releaseBombs();
 });
 addEventListener('keyup', e => { if (e.code === 'Space') { firing = false; gunBtn.classList.remove('on'); } });
 document.addEventListener('contextmenu', e => e.preventDefault());
