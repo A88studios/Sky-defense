@@ -33,6 +33,10 @@ html,body{margin:0;height:100%;overflow:hidden;background:#000;touch-action:none
 #missionTxt{display:none}
 #camBtn{position:fixed;left:50%;transform:translateX(-50%);top:calc(env(safe-area-inset-top) + 60px);display:none;z-index:7;padding:12px 18px;border-radius:12px;border:0;background:#ffb020;color:#111;font-weight:800;font-size:16px}
 .fire.on{background:rgba(255,170,40,.6)}
+#flareBtn{position:fixed;right:calc(env(safe-area-inset-right) + 52px);bottom:calc(env(safe-area-inset-bottom) + max(56px, 14vh) + 112px);width:66px;height:66px;border-radius:50%;border:2px solid rgba(255,255,255,.7);background:rgba(0,0,0,.4);color:#fff;font-weight:800;font-size:11px;display:none;z-index:6;touch-action:none;line-height:1.2}
+#flareBtn small{display:block;font-size:13px}
+#flareBtn.alert{background:#d32f2f;border-color:#fff;box-shadow:0 0 18px #ff3b3b}
+#flareBtn:disabled{opacity:.45}
 #rktBtn.ready{border-color:#5f5;box-shadow:0 0 20px #5f5}
 #rktBtn small{display:block;font-size:12px;opacity:.85}
 .ov{position:fixed;inset:0;display:none;align-items:center;justify-content:center;background:rgba(5,10,20,.85);z-index:10;padding:20px;box-sizing:border-box;overflow:auto}
@@ -84,6 +88,7 @@ p{color:#cfd8e3;line-height:1.45;font-size:15px}
   <button id="pauseBtn">II</button>
 </div>
 <button class="fire" id="gunBtn">GUNS</button>
+<button id="flareBtn">FLARES<small id="flareCount">3</small></button>
 <button class="fire" id="rktBtn">ROCKET<small id="rktCount">5</small></button>
 <div id="banner"></div>
 <button id="camBtn">Camera off. Tap to turn it back on</button>
@@ -248,14 +253,15 @@ const TYPES = {
   // evade = chance to break when you lock a rocket on; react = chance to break when your bullets start hitting;
   // jink = how hard they weave and juke while flying
   fighter:     { hp: 24,  spd: 72,  turn: 1.1, span: 22, pts: 10,  col: '#9aa7b4', burst: 6,  dmg: 4, acc: 0.33, evade: 0,    react: 0.3,  jink: 0.75 },
-  interceptor: { hp: 16,  spd: 102, turn: 1.5, span: 18, pts: 15,  col: '#c9b27a', burst: 5,  dmg: 3, acc: 0.28, evade: 0.9,  react: 0.65, jink: 1.15 },
+  interceptor: { hp: 16,  spd: 102, turn: 1.5, span: 18, pts: 15,  col: '#c9b27a', burst: 5,  dmg: 3, acc: 0.28, evade: 0.9,  react: 0.65, jink: 1.15, missile: true },
   flak:        { hp: 30,  spd: 0,   turn: 0,   span: 48, pts: 12,  col: '#4a4f44' },
-  boss:        { hp: 420, spd: 66,  turn: 1.0, span: 72, pts: 150, col: '#5f6e55', burst: 18, dmg: 5, acc: 0.38, evade: 0.95, react: 0.9,  jink: 1.1 }
+  boss:        { hp: 420, spd: 66,  turn: 1.0, span: 72, pts: 150, col: '#5f6e55', burst: 18, dmg: 5, acc: 0.38, evade: 0.95, react: 0.9,  jink: 1.1, missile: true }
 };
 const gunMult = () => 1 + 0.3 * G.gunL;
 const rktMult = () => 1 + 0.35 * G.rktL;
 const incMult = () => 1 + 0.25 * G.incL;
 const ROCKETS_PER_WAVE = 5;
+const FLARES_PER_WAVE = 3;
 const JET_SPEED = 1.25; // all planes 25% faster
 const LOCK_TIME = 0.46; // 30% longer than 0.35
 
@@ -264,12 +270,13 @@ let G = null, camOn = false, firing = false;
 function newGame() {
   G = { wave: 0, hp: 100, maxHp: 100, shield: 50, maxSh: 50, lastHit: -9, points: 0, gunL: 0, rktL: 0, incL: 0,
         jets: [], guns: [], flak: [], gunSpawnT: 4, scroll: 0, ebul: [], rockets: [], fx: [], tracers: [], toSpawn: [], spawnT: 0,
+        missiles: [], mLock: null, mLockT: 0, beepT: 0, flares: FLARES_PER_WAVE, flareT: 0, flareCD: 0,
         rkts: ROCKETS_PER_WAVE, rktCD: 0, gunCD: 0, barrel: 0, recoil: [0, 0],
         lock: null, lockT: 0, locked: false, t: 0, state: 'play', flash: 0, kills: 0, clearT: 0,
         mission: null, mapOpen: false, waveStartPts: 0, waveStartKills: 0 };
 }
 function startWave() {
-  G.wave++; G.rkts = ROCKETS_PER_WAVE; G.toSpawn = []; G.spawnT = 1.2; G.clearT = 0;
+  G.wave++; G.rkts = ROCKETS_PER_WAVE; G.flares = FLARES_PER_WAVE; G.missiles = []; G.mLock = null; G.toSpawn = []; G.spawnT = 1.2; G.clearT = 0;
   G.mission = null; G.guns = []; G.flak = []; G.gunSpawnT = 4; G.waveStartPts = G.points; G.waveStartKills = G.kills;
   if (G.mapOpen) closeMap();
   const w = G.wave;
@@ -364,7 +371,7 @@ function missionFail(msg) {
 function retryWave() {
   $('failOv').classList.remove('show');
   G.points = G.waveStartPts; G.kills = G.waveStartKills; G.wave--;
-  G.jets = []; G.guns = []; G.flak = []; G.ebul = []; G.rockets = []; G.fx = []; G.lock = null; G.lockT = 0; G.locked = false;
+  G.jets = []; G.guns = []; G.flak = []; G.missiles = []; G.mLock = null; G.ebul = []; G.rockets = []; G.fx = []; G.lock = null; G.lockT = 0; G.locked = false;
   startWave();
 }
 function openMap() {
@@ -524,6 +531,91 @@ function drawGun(g, p) {
     const bw = Math.max(30, s * 0.8), frac = clamp(g.hp / g.maxHp, 0, 1);
     ctx.fillStyle = 'rgba(0,0,0,.6)'; ctx.fillRect(p.x - bw / 2, p.y - s * 0.6 - 8, bw, 4);
     ctx.fillStyle = '#b98cff'; ctx.fillRect(p.x - bw / 2, p.y - s * 0.6 - 8, bw * frac, 4);
+  }
+}
+// ---------- enemy missiles and your flares ----------
+// From wave 4, interceptors (and bosses) can lock a missile on you: you hear a warning tone and see MISSILE LOCK.
+// After a couple of seconds they fire. Pop FLARES while it's on its way and the missile chases them instead of you.
+function updateEnemyMissiles(dt) {
+  G.flareT -= dt; G.flareCD -= dt;
+  if (G.wave >= 4) {
+    if (G.mLock && !G.jets.includes(G.mLock)) { G.mLock = null; }
+    if (!G.mLock && G.missiles.length < 2) {
+      for (const j of G.jets) {
+        if (!j.T.missile) continue;
+        j.mslCD = (j.mslCD == null ? rand(4, 9) : j.mslCD) - dt;
+        const d = len(j.pos);
+        if (j.mslCD <= 0 && j.st === 'attack' && d > 300 && d < 1000 && angBetween(norm(j.vel), norm(mul(j.pos, -1))) < 0.8) {
+          G.mLock = j; G.mLockT = 0; break;
+        }
+      }
+    }
+    if (G.mLock) {
+      G.mLockT += dt;
+      if (G.mLockT >= 2.2) { // lock complete: missile away
+        const j = G.mLock;
+        G.missiles.push({ pos: j.pos.slice(), vel: mul(norm(j.vel), 140), life: 9, decoy: null, spd: 230 + 4 * Math.min(G.wave, 15) });
+        j.mslCD = rand(10, 16) * (j.type === 'boss' ? 0.7 : 1);
+        G.mLock = null;
+        noise(0.5, 900, 0.7, 0.2, 'lowpass', panOf(j.pos));
+      }
+    }
+  }
+  for (let i = G.missiles.length - 1; i >= 0; i--) {
+    const ms = G.missiles[i]; ms.life -= dt;
+    // flares out while it's closing in: the missile goes for the flares
+    if (!ms.decoy && G.flareT > 0 && len(ms.pos) < 900) ms.decoy = add(norm([rand(-1, 1), rand(-1, 1), rand(-1, -0.2)]).map(v => v * 70), [0, 0, 0]);
+    const tgt = ms.decoy || [0, 0, 0], to = sub(tgt, ms.pos), d = len(to);
+    const spd = Math.min(ms.spd, len(ms.vel) + 300 * dt);
+    ms.vel = mul(norm(add(norm(ms.vel), mul(sub(norm(to), norm(ms.vel)), Math.min(1, 4 * dt)))), spd);
+    ms.pos = add(ms.pos, mul(ms.vel, dt));
+    if (Math.random() < 0.9) G.fx.push({ k: 'puff', pos: ms.pos.slice(), t: 0, max: 0.9 });
+    if (d < 14 || ms.life <= 0) {
+      if (ms.decoy || ms.life <= 0) G.fx.push({ k: 'boom', pos: ms.pos.slice(), t: 0, max: 0.9, size: 30 });
+      if (!ms.decoy && ms.life > 0 && G.state === 'play') { damage(18); G.flash = 0.8; }
+      else if (ms.decoy) G.fx.push({ k: 'txt', pos: add(ms.pos, [0, 0, 8]), text: 'EVADED', t: 0, max: 1.1 });
+      noise(0.6, 400, 0.6, ms.decoy ? 0.3 : 0.6, 'lowpass', panOf(ms.pos));
+      G.missiles.splice(i, 1);
+    }
+  }
+  // warning tones: beep-beep-beep while they're locking on, then one steady tone while a missile is coming
+  G.beepT -= dt;
+  const incoming = G.missiles.some(ms => !ms.decoy);
+  if (G.beepT <= 0 && G.mLock && !incoming && G.state === 'play') { tone(1050, 0.09, 0.06, 'square'); G.beepT = 0.22; }
+  setWarnTone(incoming && G.state === 'play');
+}
+let warnOsc = null;
+function setWarnTone(on) {
+  if (!AC) return;
+  if (on && !warnOsc) {
+    const o = AC.createOscillator(), g = AC.createGain();
+    o.type = 'square'; o.frequency.value = 1250; g.gain.value = 0.035; // noticeable, not overpowering
+    o.connect(g); out(g, 0); o.start(); warnOsc = o;
+  } else if (!on && warnOsc) { try { warnOsc.stop(); } catch (e) {} warnOsc = null; }
+}
+function popFlares() {
+  if (!G || G.state !== 'play' || G.flares <= 0 || G.flareCD > 0) return;
+  G.flares--; G.flareT = 2.4; G.flareCD = 1;
+  for (let i = 0; i < 14; i++) {
+    const v = norm([rand(-1, 1), rand(-1, 1), rand(-0.9, 0.3)]);
+    G.fx.push({ k: 'flare', pos: mul(v, 6), vel: mul(v, rand(35, 70)), t: 0, max: rand(1.6, 2.4) });
+  }
+  noise(0.7, 3000, 0.6, 0.25, 'highpass'); tone(700, 0.3, 0.06, 'triangle', 300);
+}
+function drawMissileWarning() {
+  const incoming = G.missiles.some(ms => !ms.decoy);
+  if (!G.mLock && !incoming) return;
+  const blink = Math.floor(G.t * (incoming ? 8 : 3)) % 2 === 0;
+  ctx.font = '900 22px system-ui,sans-serif'; ctx.textAlign = 'center';
+  const txt = incoming ? '⚠ MISSILE INCOMING · FLARES!' : '⚠ MISSILE LOCK';
+  ctx.lineWidth = 5; ctx.strokeStyle = 'rgba(0,0,0,.8)'; ctx.strokeText(txt, W / 2, H * 0.3);
+  ctx.fillStyle = incoming ? (blink ? '#ff3b3b' : '#fff') : (blink ? '#ffcf40' : '#ff9a1a');
+  ctx.fillText(txt, W / 2, H * 0.3);
+  // missiles in view
+  for (const ms of G.missiles) {
+    const p = proj(ms.pos); if (!p) continue;
+    ctx.fillStyle = ms.decoy ? 'rgba(255,255,255,.6)' : '#ff3b3b'; ctx.strokeStyle = '#fff'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(p.x, p.y, Math.max(4, 3 * FOC / p.z), 0, Math.PI * 2); ctx.fill(); ctx.stroke();
   }
 }
 function makeJet(type) {
@@ -781,6 +873,7 @@ function update(dt) {
   }
   for (const j of G.jets) updateJet(j, dt);
   if (G.mission) { updateMission(dt); updateGround(dt); }
+  updateEnemyMissiles(dt);
   if (G.state !== 'play') return;
 
   // on the map you've left the guns: no shooting, no rocket lock
@@ -1009,6 +1102,7 @@ function render() {
   }
   drawBarrel(0); drawBarrel(1);
   drawCrosshair();
+  drawMissileWarning();
   drawArrows();
   drawRadar();
   if (G.flash > 0) {
@@ -1047,6 +1141,20 @@ function drawRadar() {
     rctx.fillStyle = g.flash > 0 ? '#ffffff' : '#b98cff'; // ground guns: purple squares
     rctx.fillRect(c + x * sc - 3, c - y * sc - 3, 6, 6);
   }
+  for (const ms of G.missiles) {
+    const x = dot(ms.pos, rh), y = dot(ms.pos, fh);
+    let sc = r / RANGE; const d = Math.hypot(x, y);
+    if (d * sc > r - 4) sc = (r - 4) / d;
+    rctx.fillStyle = ms.decoy ? '#999' : '#ff3b3b'; rctx.strokeStyle = '#fff'; rctx.lineWidth = 1.5;
+    rctx.beginPath(); rctx.arc(c + x * sc, c - y * sc, 3.5, 0, Math.PI * 2); rctx.fill(); rctx.stroke();
+  }
+  if (G.mLock) {
+    const x = dot(G.mLock.pos, rh), y = dot(G.mLock.pos, fh);
+    let sc = r / RANGE; const d = Math.hypot(x, y);
+    if (d * sc > r - 4) sc = (r - 4) / d;
+    rctx.strokeStyle = '#ffcf40'; rctx.lineWidth = 2;
+    rctx.beginPath(); rctx.arc(c + x * sc, c - y * sc, 7, 0, Math.PI * 2); rctx.stroke();
+  }
   rctx.fillStyle = '#fff';
   rctx.beginPath(); rctx.moveTo(c, c - 5); rctx.lineTo(c + 4, c + 4); rctx.lineTo(c - 4, c + 4); rctx.closePath(); rctx.fill();
 }
@@ -1056,6 +1164,9 @@ function updateHud() {
   $('ptsTxt').textContent = G.points + ' pts';
   $('rktCount').textContent = G.rkts;
   $('rktBtn').classList.toggle('ready', G.locked && G.rkts > 0);
+  $('flareCount').textContent = G.flares;
+  $('flareBtn').disabled = G.flares <= 0;
+  $('flareBtn').classList.toggle('alert', G.flares > 0 && (!!G.mLock || G.missiles.some(ms => !ms.decoy)));
   const m = G.mission, mt = $('missionTxt'), mb = $('mapBtn');
   if (m && (G.state === 'play' || G.state === 'paused')) {
     const tl = m.zStart - m.t;
@@ -1072,7 +1183,7 @@ let last = performance.now();
 function loop(now) {
   const dt = Math.min(0.05, (now - last) / 1000); last = now;
   updateBasis();
-  if (G && G.state === 'play') { update(dt); updateFx(dt); }
+  if (G && G.state === 'play') { update(dt); updateFx(dt); } else setWarnTone(false);
   render();
   if (G && G.mapOpen) drawMap();
   if (G) updateHud();
@@ -1092,6 +1203,7 @@ function setPlayingUi(on) {
   $('gunBtn').style.display = guns ? 'block' : 'none';
   $('rktBtn').style.display = guns ? 'block' : 'none';
   $('radar').style.display = on ? 'block' : 'none';
+  $('flareBtn').style.display = on ? 'block' : 'none';
 }
 // each upgrade takes about 6-8 waves of saving (room to add "watch an ad to double your reward" later).
 // Wave pay: ~50 at wave 1 rising to ~300 by wave 12 (boss waves ~500), so: 1st ~1000, 2nd ~2100, then ~2500 and up.
@@ -1259,12 +1371,14 @@ const gunBtn = $('gunBtn'), rktBtn = $('rktBtn');
 gunBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); try { gunBtn.setPointerCapture(e.pointerId); } catch (_) {} firing = true; gunBtn.classList.add('on'); });
 ['pointerup', 'pointercancel', 'lostpointercapture'].forEach(ev => gunBtn.addEventListener(ev, () => { firing = false; gunBtn.classList.remove('on'); }));
 rktBtn.addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); fireRocket(); });
+$('flareBtn').addEventListener('pointerdown', e => { e.preventDefault(); e.stopPropagation(); popFlares(); });
 // stop the browser treating held/swiped thumbs on the fire buttons as page gestures
 [gunBtn, rktBtn].forEach(b => ['touchstart', 'touchmove', 'touchend'].forEach(ev => b.addEventListener(ev, e => e.preventDefault(), { passive: false })));
 document.addEventListener('touchmove', e => e.preventDefault(), { passive: false });
 addEventListener('keydown', e => {
   if (e.code === 'Space') { firing = true; gunBtn.classList.add('on'); e.preventDefault(); }
   if (e.code === 'KeyR' || e.code === 'KeyF') fireRocket();
+  if (e.code === 'KeyE') popFlares();
   if (e.code === 'KeyM') { if (G && G.mapOpen) closeMap(); else openMap(); }
   if (e.code === 'KeyB' && G && G.mapOpen) releaseBombs();
 });
